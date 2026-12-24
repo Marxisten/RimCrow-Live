@@ -8,6 +8,22 @@ RimCrow Live 用来管理大型 Mod 清单。你可以在本地版和工坊版�
 
 **Live36 新增「运行问题」**。分析游戏日志后，选中一个 Mod，在「依赖关系」下查看它参与的异常。点击一行就能在图谱里看到对应报错、相关 Mod 和判断依据。
 
+## 功能截图
+
+下面是 Live36 的实际界面，使用示例 Mod 和模拟日志。点击图片可查看大图，或[跳到首次使用步骤](#第一次使用)。
+
+[![主界面的停用、启用和临时列表，以及选中模组的汉化、依赖与运行问题](./doc/assets/live36/zh/main.png)](./doc/assets/live36/zh/main.png)
+
+**清单与依赖**　选中「极光边境」后，左侧显示缺译数量、可用汉化包和运行问题。中间的连线显示依赖关系，红色名称标出同时启用且相互冲突的 Mod。
+
+| **库存枢纽**<br>并排比较工坊、管理器和游戏本地的副本。 | **合集订阅**<br>本例 10 项中缺 2 项，可单独补齐。 |
+| --- | --- |
+| [![三栏库存对照同一模组的来源和更新状态](./doc/assets/live36/zh/inventory.png)](./doc/assets/live36/zh/inventory.png) | [![极光边境合集中的已安装项目与两项缺失内容](./doc/assets/live36/zh/collections.png)](./doc/assets/live36/zh/collections.png) |
+| **切换来源**<br>批量互换本地版和工坊版，保留加载位置。 | **保存前检查**<br>按 Mod 查看依赖，区分未启用和未安装。 |
+| [![多选后按原位置切换八个模组的来源](./doc/assets/live36/zh/sources.png)](./doc/assets/live36/zh/sources.png) | [![北境商路和边境定居点共享一个未启用的依赖](./doc/assets/live36/zh/precheck.png)](./doc/assets/live36/zh/precheck.png) |
+| **排查图谱**<br>找出多条报错涉及的同一个 Mod，查看最小停用方案。 | **卡顿回看**<br>选中 357 ms 峰值，对照当时点击的物品和前后日志。 |
+| [![极光边境同时出现在地图生成和建造菜单两条报错中](./doc/assets/live36/zh/graph.png)](./doc/assets/live36/zh/graph.png) | [![点击冰川岩时的帧间隔峰值和附近的贴图与内存日志](./doc/assets/live36/zh/performance.png)](./doc/assets/live36/zh/performance.png) |
+
 ## 第一次使用
 
 1. 下载 `RimCrow-Live36.exe`，放到有写入权限的固定目录。校验文件可选，使用时与 EXE 放在同一目录，保留原文件名。桌面模式需要 Microsoft Edge WebView2 Runtime。

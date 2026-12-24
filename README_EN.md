@@ -8,6 +8,22 @@ RimCrow Live helps you manage large RimWorld mod lists. Switch between local and
 
 **New in Live36 — Runtime issues.** After analyzing a game log, select a mod and look under **Dependencies**. Select an issue to see the original error, other mods involved and the evidence connecting them in the diagnosis graph.
 
+## Screenshots
+
+These Live36 screens use sample mods and simulated logs. Some controls still use Chinese labels. Select an image to see it full size, or [skip to setup](#first-launch).
+
+[![Inactive, active and temporary lists with translation coverage and runtime issues for Aurora Frontier](./doc/assets/live36/en/main.png)](./doc/assets/live36/en/main.png)
+
+**Load order and dependencies**  Select Aurora Frontier to see translation gaps, a matching language pack and runtime issues. Lines connect dependencies in the active list. Red names flag incompatible mods enabled together.
+
+| **Inventory**<br>Compare Workshop, manager and game copies side by side. | **Collections**<br>Find and download the two missing mods in a collection of ten. |
+| --- | --- |
+| [![Workshop, manager and game libraries with matching copies and update indicators](./doc/assets/live36/en/inventory.png)](./doc/assets/live36/en/inventory.png) | [![Aurora Frontier collection with eight installed entries and two missing mods](./doc/assets/live36/en/collections.png)](./doc/assets/live36/en/collections.png) |
+| **Switch sources**<br>Swap local and Workshop copies in bulk without reordering mods. | **Before saving**<br>See which dependencies need enabling and which need installing. |
+| [![Eight selected mods can switch sources in place](./doc/assets/live36/en/sources.png)](./doc/assets/live36/en/sources.png) | [![Northern Trade Routes and Outposts share a disabled dependency](./doc/assets/live36/en/precheck.png)](./doc/assets/live36/en/precheck.png) |
+| **Diagnostic graph**<br>Find mods shared by several errors and preview the smallest set to disable for a test. | **Performance timeline**<br>Select the 357 ms spike to see the item clicked and nearby log entries. |
+| [![Two branches connect Aurora Frontier to map generation and Architect menu errors](./doc/assets/live36/en/graph.png)](./doc/assets/live36/en/graph.png) | [![Frame interval spike after selecting Glacier Stone with texture and memory events](./doc/assets/live36/en/performance.png)](./doc/assets/live36/en/performance.png) |
+
 ## First launch
 
 1. Download `RimCrow-Live36.exe` and place it in a permanent folder you can write to. For the optional integrity check, place the verification file beside the EXE and keep both filenames unchanged. Desktop mode requires the Microsoft Edge WebView2 Runtime.
