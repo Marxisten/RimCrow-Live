@@ -1,0 +1,395 @@
+·[RimModManager]
+├── ·[backend]
+│   ├── ·[ai]
+│   │   ├──  ai_contracts.py
+│   │   ├──  ai_definitions.py
+│   │   ├──  ai_gateway.py
+│   │   ├──  ai_service.py
+│   │   ├──  ai_tools.py
+│   │   ├──  assistant_runtime.py
+│   │   ├──  assistant_trace.py
+│   │   ├──  attachment_resolver.py
+│   │   ├──  def_actions.py
+│   │   ├──  def_attachments.py
+│   │   ├──  def_entries.py
+│   │   ├──  def_model_capabilities.py
+│   │   └──  def_output_contracts.py
+│   │   
+│   ├── ·[database]
+│   │   ├──  dao.py
+│   │   ├──  dao_ext.py
+│   │   ├──  migrator.py
+│   │   ├──  models.py
+│   │   ├──  models_ext.py
+│   │   ├──  repair.py
+│   │   ├──  runtime.py
+│   │   └──  workshop_selection.py
+│   │   
+│   ├── ·[environment]
+│   ├── ·[i18n]
+│   │   ├──  language_registry.py
+│   │   └──  messages.py
+│   │   
+│   ├── ·[load_order]
+│   │   ├──  detector.py
+│   │   ├──  import_check.py
+│   │   ├──  language_pack_ownership.py
+│   │   ├──  models.py
+│   │   ├──  package_tokens.py
+│   │   ├──  parsers.py
+│   │   └──  share_code.py
+│   │   
+│   ├── ·[managers]
+│   │   ├──  mgr_data_bundle.py
+│   │   ├──  mgr_download.py
+│   │   ├──  mgr_files.py
+│   │   ├──  mgr_game.py
+│   │   ├──  mgr_game_install.py
+│   │   ├──  mgr_game_logs.py
+│   │   ├──  mgr_game_monitor.py
+│   │   ├──  mgr_github.py
+│   │   ├──  mgr_load_order.py
+│   │   ├──  mgr_maintenance.py
+│   │   ├──  mgr_mod_package.py
+│   │   ├──  mgr_mod_residue.py
+│   │   ├──  mgr_mod_settings.py
+│   │   ├──  mgr_multiplayer_compat.py
+│   │   ├──  mgr_network.py
+│   │   ├──  mgr_profile.py
+│   │   ├──  mgr_recommendation_export.py
+│   │   ├──  mgr_rules.py
+│   │   ├──  mgr_sorter.py
+│   │   ├──  mgr_steam.py
+│   │   ├──  mgr_steam_api.py
+│   │   ├──  mgr_steamcmd_core.py
+│   │   ├──  mgr_sub_browser.py
+│   │   ├──  mgr_texture_opt.py
+│   │   ├──  mgr_update.py
+│   │   └──  mgr_workshop_db.py
+│   │   
+│   ├── ·[migrations]
+│   │   ├──  app_relocation.py
+│   │   ├──  app_upgrade.py
+│   │   └──  path_normalization.py
+│   │   
+│   ├── ·[paths]
+│   │   ├──  core.py
+│   │   ├──  game_locations.py
+│   │   └──  rimworld_layout.py
+│   │   
+│   ├── ·[platform]
+│   │   └──  runtime.py
+│   │   
+│   ├── ·[profile]
+│   │   └──  user_data_root.py
+│   │   
+│   ├── ·[scanner]
+│   │   ├──  analyzer.py
+│   │   ├──  mod_scanner.py
+│   │   ├──  parser_dlc.py
+│   │   └──  parser_xml.py
+│   │   
+│   ├── ·[startup]
+│   │   └──  coordinator.py
+│   │   
+│   ├── ·[text_search]
+│   │   ├──  backends.py
+│   │   ├──  effective_files.py
+│   │   ├──  manager.py
+│   │   ├──  models.py
+│   │   └──  tooling.py
+│   │   
+│   ├── ·[translation]
+│   │   ├──  contracts.py
+│   │   └──  service.py
+│   │   
+│   ├── ·[utils]
+│   │   ├──  bundle_io.py
+│   │   ├──  constants.py
+│   │   ├──  error_contract.py
+│   │   ├──  event_bus.py
+│   │   ├──  json_io.py
+│   │   ├──  lanzou_parser.py
+│   │   ├──  logger.py
+│   │   ├──  profile_runtime.py
+│   │   ├──  redaction.py
+│   │   ├──  restart.py
+│   │   ├──  secret_store.py
+│   │   ├──  shortcuts.py
+│   │   ├──  system_hosts.py
+│   │   ├──  text_decode.py
+│   │   ├──  tools.py
+│   │   └──  versioning.py
+│   │   
+│   ├──  _version.py
+│   ├──  api.py
+│   ├──  browser_runtime.py
+│   ├──  settings.py
+│   ├──  static_page.py
+│   ├──  theme_store.py
+│   └──  window_state.py
+│   
+├── ·[doc]
+│   ├── ·[assets]
+│   │   ├──  Preview.png
+│   │   ├──  Preview0.png
+│   │   └──  主界面.png
+│   │   
+│   ├── ·[en]
+│   │   ├──  01-quick-start.md
+│   │   ├──  02-environment-and-paths.md
+│   │   ├──  03-workshop-and-download-sources.md
+│   │   ├──  04-mod-list-and-load-order.md
+│   │   ├──  05-auto-sort-and-rules.md
+│   │   ├──  06-backup-import-export.md
+│   │   ├──  07-texture-optimization.md
+│   │   └──  08-logs-and-ai-diagnosis.md
+│   │   
+│   ├──  01-快速上手.md
+│   ├──  02-环境管理与路径说明.md
+│   ├──  03-工坊与下载来源说明.md
+│   ├──  04-模组列表与加载顺序说明.md
+│   ├──  05-自动排序与规则说明.md
+│   ├──  06-备份与导入导出说明.md
+│   ├──  07-贴图优化说明.md
+│   ├──  08-日志排错与AI诊断说明.md
+│   └──  启动流程图.md
+│   
+├── ·[frontend]
+│   ├── ·[public]
+│   │   ├── ·[project-assets]
+│   │   │   └──  donate-qr.png
+│   │   │   
+│   │   ├──  icon.svg
+│   │   ├──  project-meta.json
+│   │   └──  vite.svg
+│   │   
+│   ├── ·[src]
+│   │   ├── ·[app]
+│   │   │   ├── ·[bridge]
+│   │   │   │   ├──  pywebviewBridge.js
+│   │   │   │   └──  runtimeBridge.js
+│   │   │   │   
+│   │   │   ├── ·[commands]
+│   │   │   │   ├──  builtinCommands.js
+│   │   │   │   └──  modListActions.js
+│   │   │   │   
+│   │   │   ├── ·[shell]
+│   │   │   │   ├──  RimHeader.vue
+│   │   │   │   └──  StatusBar.vue
+│   │   │   │   
+│   │   │   ├── ·[stores]
+│   │   │   │   ├── ·[app]
+│   │   │   │   ├──  appStore.js
+│   │   │   │   ├──  startupStore.js
+│   │   │   │   └──  taskStore.js
+│   │   │   │   
+│   │   │   ├── ·[styles]
+│   │   │   │   ├──  builtinThemes.json
+│   │   │   │   ├──  style.css
+│   │   │   │   └──  toast.scss
+│   │   │   │   
+│   │   │   ├──  App.vue
+│   │   │   └──  main.js
+│   │   │   
+│   │   ├── ·[dev]
+│   │   │   └──  DebugPanel.vue
+│   │   │   
+│   │   ├── ·[features]
+│   │   │   ├── ·[ai]
+│   │   │   │   ├── ·[ai-store]
+│   │   │   │   ├──  AiActionCard.vue
+│   │   │   │   ├──  AiAssistantPanel.vue
+│   │   │   │   ├──  AIDefinitionManager.vue
+│   │   │   │   ├──  AiDiagnosticSidebar.vue
+│   │   │   │   ├──  AiSessionTraceModal.vue
+│   │   │   │   ├──  aiStore.js
+│   │   │   │   ├──  aiUsageTooltips.js
+│   │   │   │   ├──  ModAliasReviewModal.vue
+│   │   │   │   └──  promptQueueStore.js
+│   │   │   │   
+│   │   │   ├── ·[app-log]
+│   │   │   │   ├──  logStore.js
+│   │   │   │   ├──  LogViewer.vue
+│   │   │   │   └──  UnifiedLogPanel.vue
+│   │   │   │   
+│   │   │   ├── ·[dialogs]
+│   │   │   │   ├──  ConflictResolver.vue
+│   │   │   │   ├──  SortRuleConflictResolver.vue
+│   │   │   │   └──  UpdateModal.vue
+│   │   │   │   
+│   │   │   ├── ·[file-search]
+│   │   │   │   ├──  FileSearchPreviewEditor.vue
+│   │   │   │   ├──  fileSearchStore.js
+│   │   │   │   └──  FileSearchWorkbench.vue
+│   │   │   │   
+│   │   │   ├── ·[guide]
+│   │   │   │   ├──  GuideCenter.vue
+│   │   │   │   ├──  guideConfig.js
+│   │   │   │   └──  guideStore.js
+│   │   │   │   
+│   │   │   ├── ·[load-order]
+│   │   │   │   ├──  BackupItem.vue
+│   │   │   │   ├──  BackupList.vue
+│   │   │   │   ├──  ListDiffView.vue
+│   │   │   │   └──  orderStore.js
+│   │   │   │   
+│   │   │   ├── ·[mod]
+│   │   │   │   ├── ·[lib]
+│   │   │   │   ├── ·[list]
+│   │   │   │   ├── ·[stores]
+│   │   │   │   ├──  DependencyGraph.vue
+│   │   │   │   ├──  DependencyGraphManagerPanel.vue
+│   │   │   │   ├──  DisabledModList.vue
+│   │   │   │   ├──  GroupItem.vue
+│   │   │   │   ├──  GroupList.vue
+│   │   │   │   ├──  GroupModRow.vue
+│   │   │   │   ├──  ModDetails.vue
+│   │   │   │   ├──  ModItem.vue
+│   │   │   │   ├──  ModSettingsManagerModal.vue
+│   │   │   │   ├──  RecommendationExportModal.vue
+│   │   │   │   └──  ResetActiveListManagerModal.vue
+│   │   │   │   
+│   │   │   ├── ·[mod-residue]
+│   │   │   │   ├──  ModResidueCleanupModal.vue
+│   │   │   │   └──  modResidueStore.js
+│   │   │   │   
+│   │   │   ├── ·[package-transfer]
+│   │   │   │   └──  PackageTransferDialog.vue
+│   │   │   │   
+│   │   │   ├── ·[profiles]
+│   │   │   │   ├──  ProfileDrawer.vue
+│   │   │   │   ├──  profileStore.js
+│   │   │   │   └──  ProfileSwitcher.vue
+│   │   │   │   
+│   │   │   ├── ·[rules]
+│   │   │   │   ├──  ModRuleEditor.vue
+│   │   │   │   ├──  RulePanel.vue
+│   │   │   │   ├──  RuleRelationSection.vue
+│   │   │   │   └──  ruleStore.js
+│   │   │   │   
+│   │   │   ├── ·[settings]
+│   │   │   │   ├── ·[panel]
+│   │   │   │   ├── ·[theme]
+│   │   │   │   └──  SettingsPanel.vue
+│   │   │   │   
+│   │   │   ├── ·[supplement]
+│   │   │   │   ├──  MissingInstallDialog.vue
+│   │   │   │   ├──  missingInstallStore.js
+│   │   │   │   ├──  SupplementSelectionDialog.vue
+│   │   │   │   └──  supplementStore.js
+│   │   │   │   
+│   │   │   ├── ·[texture-opt]
+│   │   │   │   ├──  TextureModCard.vue
+│   │   │   │   ├──  TextureOptModal.vue
+│   │   │   │   └──  textureStore.js
+│   │   │   │   
+│   │   │   └── ·[workspace]
+│   │   │   
+│   │   │       ├── ·[components]
+│   │   │       ├── ·[lib]
+│   │   │       ├── ·[views]
+│   │   │       ├──  workshopSearchOptions.js
+│   │   │       ├──  WorkspaceOverlay.vue
+│   │   │       └──  workspaceStore.js
+│   │   │       
+│   │   ├── ·[locales]
+│   │   │   ├──  de.json
+│   │   │   ├──  en.json
+│   │   │   ├──  ko.json
+│   │   │   ├──  ru.json
+│   │   │   ├──  zh-CN.json
+│   │   │   └──  zh-TW.json
+│   │   │   
+│   │   └── ·[shared]
+│   │   
+│   │       ├── ·[assets]
+│   │       │   └──  vue.svg
+│   │       │   
+│   │       ├── ·[branding]
+│   │       │   ├──  brandProfile.js
+│   │       │   └──  BrandSignature.vue
+│   │       │   
+│   │       ├── ·[commands]
+│   │       │   ├──  commandRegistry.js
+│   │       │   ├──  commandStore.js
+│   │       │   ├──  keybindingConflicts.js
+│   │       │   ├──  keybindingParser.js
+│   │       │   ├──  keybindingRuntime.js
+│   │       │   └──  keyScopeStore.js
+│   │       │   
+│   │       ├── ·[components]
+│   │       │   ├── ·[context-menu]
+│   │       │   ├── ·[input]
+│   │       │   ├── ·[list]
+│   │       │   ├── ·[modal]
+│   │       │   ├── ·[popover]
+│   │       │   ├── ·[tabs]
+│   │       │   ├── ·[tag-search]
+│   │       │   ├── ·[translation]
+│   │       │   ├──  GlobalColorPicker.vue
+│   │       │   ├──  GlobalFileDrop.vue
+│   │       │   ├──  StatItem.vue
+│   │       │   └──  WorkshopItemActions.vue
+│   │       │   
+│   │       ├── ·[decorations]
+│   │       │   ├──  ImageCloud.vue
+│   │       │   ├──  LampEffect.vue
+│   │       │   └──  LuxBreatheIcon.vue
+│   │       │   
+│   │       ├── ·[directives]
+│   │       │   ├──  dragScroll.js
+│   │       │   ├──  vLongPressFeedback.js
+│   │       │   ├──  vPreview.js
+│   │       │   ├──  vSelection.js
+│   │       │   └──  vTooltip.js
+│   │       │   
+│   │       ├── ·[lib]
+│   │       │   ├──  color.js
+│   │       │   ├──  common.js
+│   │       │   ├──  constants.js
+│   │       │   ├──  domEffects.js
+│   │       │   ├──  format.js
+│   │       │   ├──  markdown.js
+│   │       │   ├──  startupPerf.js
+│   │       │   ├──  steamUri.js
+│   │       │   ├──  text.js
+│   │       │   ├──  translationDetection.js
+│   │       │   └──  userErrorMessage.js
+│   │       │   
+│   │       └──  i18n.js
+│   │       
+│   ├──  .gitignore
+│   ├──  index.html
+│   ├──  package-lock.json
+│   ├──  package.json
+│   ├──  README.md
+│   └──  vite.config.js
+│   
+├── ·[scripts]
+│   ├── ·[doc_parts]
+│   ├── ·[doc_updater]
+│   ├──  analyze_i18n_duplicates.py
+│   ├──  create_locale.py
+│   ├──  extract_i18n_messages.py
+│   ├──  locale_workfile.py
+│   ├──  setup_steamworks_runtime.py
+│   └──  validate_locale_quality.py
+│   
+├──  .gitignore
+├──  .gitmodules
+├──  .python-version
+├──  icon.ico
+├──  icon.svg
+├──  LICENSE
+├──  main.py
+├──  pack.local.example.json
+├──  pack_gitignore_zip.py
+├──  pack_nuitka.py
+├──  pack_pyinstaller.py
+├──  pyproject.toml
+├──  README.md
+├──  README_EN.md
+├──  splash.png
+├──  uv.lock
+└──  validate_environment.py
