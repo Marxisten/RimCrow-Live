@@ -374,9 +374,12 @@ def packApplication(main_file="main.py", icon_path="", name="", splash_path="", 
         steamworks_data_args = []
         for runtime_file in _steamworks_runtime_files(project_root):
             steamworks_data_args.extend(["--add-data", _pyinstaller_add_data_arg(str(runtime_file), "tools/steamworks")])
-        timing = project_root / "build" / "sampling" / "RimCrowTiming.dll"
-        timing_data = (["--add-data", _pyinstaller_add_data_arg(str(timing), "build/sampling")]
-                       if _is_windows() and timing.is_file() else [])
+        timing_data = []
+        if _is_windows():
+            for component in ("RimCrowTiming.dll", "RimCrowProfiler.dll"):
+                payload = project_root / "build" / "sampling" / component
+                if payload.is_file():
+                    timing_data.extend(["--add-data", _pyinstaller_add_data_arg(str(payload), "build/sampling")])
         # 2. 构建命令
         # 这些模块在源码运行时可以被 Python 正常动态发现，
         # 但在 PyInstaller 单文件模式下，命名空间插件和动态加载模块经常会漏收。

@@ -11,7 +11,7 @@
           <span class="text-accent-primary animate-breathe ">RIM</span> CROW
         </h1>
       </div>
-      <span class="px-2 py-0.5 rounded text-xs bg-bg-overlay/5 text-text-dim border border-border-base/5 ">v {{ appStore.appVersion || t('common.status.unknown_version', '版本未知') }} · Live36</span>
+      <span class="px-2 py-0.5 rounded text-xs bg-bg-overlay/5 text-text-dim border border-border-base/5 ">v {{ appStore.appVersion || t('common.status.unknown_version', '版本未知') }} · Live38</span>
       <!-- 环境切换器 -->
       <div data-tour="profile-switcher">
         <ProfileSwitcher />
@@ -57,6 +57,11 @@
         v-tooltip="t('ui.mod_conflicts.title', 'Mod 冲突中心')" :aria-label="t('ui.mod_conflicts.title', 'Mod 冲突中心')"
         class="p-2 rounded-full hover:bg-glow text-text-dim hover:text-text-main transition bg-transparent">
         <ShieldAlert class="size-6" />
+      </button>
+      <button data-tour="mod-profiler" @click="appStore.modProfilerTab='runtime';appStore.toggleUiState('showModProfiler')"
+        v-tooltip="t('startup.entry','Mod 性能分析 · 启动耗时 / 运行性能')" :aria-label="t('dubs.title', 'Mod 性能分析')"
+        class="p-2 rounded-full hover:bg-glow text-text-dim hover:text-text-main transition bg-transparent">
+        <Activity class="size-6" />
       </button>
       <!-- 日志查看 -->
       <button data-tour="log-viewer-entry" @click="appStore.toggleUiState('showLogDrawer')" v-tooltip="t('tooltip.header.log_viewer', '日志页面')"
@@ -156,7 +161,7 @@ import ModTitleSwitch from '../../features/mod/ModTitleSwitch.vue'
 import MaintenanceInbox from './MaintenanceInbox.vue'
 import TransferChooser from '../../features/load-order/TransferChooser.vue'
 import ProfileSwitcher from '../../features/profiles/ProfileSwitcher.vue';
-import { BotMessageSquare, ClipboardList, FileSearch2, FileSliders, BrushCleaning, Images, Search, LoaderCircle, ShieldAlert } from 'lucide-vue-next';
+import { Activity, BotMessageSquare, ClipboardList, FileSearch2, FileSliders, BrushCleaning, Images, Search, LoaderCircle, ShieldAlert } from 'lucide-vue-next';
 import { IconSelfOriginal } from '../../shared/lib/constants'
 import { useProfileStore } from '../../features/profiles/profileStore.js';
 import { useOrderStore } from '../../features/load-order/orderStore.js';

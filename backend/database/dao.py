@@ -583,6 +583,21 @@ class ModDAO:
         return visible_mods
 
     @staticmethod
+    def get_startup_assets(context, package_id=None):
+        """Only fetch identifiers and paths for evidence in this profile, never descriptions."""
+        if not context:
+            return []
+        scope = _ProfilePathScope.from_context(context)
+        conditions = scope.build_visibility_conditions(include_workshop=True, force_include_workshop=True)
+        if not conditions:
+            return []
+        query = (ModAsset.select(ModAsset.package_id, ModAsset.path, ModAsset.workshop_id, ModAsset.path_hash)
+                 .where(reduce(operator.or_, conditions) & _present_asset_condition()))
+        if package_id:
+            query = query.where(ModAsset.package_id == package_id)
+        return list(query.dicts())
+
+    @staticmethod
     def get_localizable_assets(context: ProfileContext | None, path_hashes: Sequence[str] | str, store: str):
         """
         获取当前 Profile 路径范围内允许同步为本地共存的资产。

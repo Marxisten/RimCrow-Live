@@ -59,7 +59,7 @@ LOADING_HTML = """
 
 def build_idle_home_html() -> str:
     """
-    静默主页保持接近原样，只增加一个查看日志按钮。
+    静默主页按需读取当前启动的阶段和最慢三项。
     """
     title = _html_text("static.idle_home.title", "RimCrow - 挂起中")
     running = _html_text("static.idle_home.running", "RimWorld 正在运行")
@@ -110,6 +110,13 @@ def build_idle_home_html() -> str:
         }
         .action-btn:hover { background: rgba(6, 182, 212, 0.2); transform: translateY(-1px); }
         .action-btn:active { transform: translateY(0); }
+        #boot-box { width: min(430px, 85vw); margin: 14px auto 0; padding: 16px 18px;
+            border-radius: 12px; background: #172336; border: 1px solid #273952; color: #cbd5e1; }
+        #boot-box > div { display: flex; align-items: center; gap: 14px; font-size: 14px; line-height: 1.8; }
+        #boot-box > div:first-child { color: #67e8f9; font-size: 16px; font-weight: bold; }
+        #boot-box span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        #boot-box b { flex: none; margin-left: auto; font: bold 15px monospace; }
+        #boot-box > div + div { margin-top: 6px; }
     </style>
 </head>
 <body>
@@ -118,6 +125,7 @@ def build_idle_home_html() -> str:
         <h1 class="status">{running}</h1>
     </div>
     <h3 style="margin-top: 10px; opacity: 0.6; font-weight: normal;">{suspended}</h3>
+    <section id="boot-box" hidden></section>
 
     <div class="actions">
         <button class="action-btn" onclick="openLogPage()">{view_logs}</button>
@@ -126,6 +134,29 @@ def build_idle_home_html() -> str:
 
     <script>
         const I18N = {js_messages};
+        function bootRow(label, value) {
+            const row = document.createElement('div');
+            const name = document.createElement('span');
+            name.textContent = name.title = label;
+            const clock = document.createElement('b');
+            clock.textContent = value;
+            row.append(name, clock);
+            return row;
+        }
+        async function bootTick() {
+            const box = document.getElementById('boot-box');
+            let snapshot;
+            try {
+                snapshot = await window.pywebview?.api?.monitor_startup_progress?.();
+                box.hidden = !snapshot;
+                if (snapshot) {
+                    box.replaceChildren(bootRow(snapshot.title, snapshot.clock),
+                        ...snapshot.leaders.map(row => bootRow(row.name, row.time)));
+                }
+            } catch { box.hidden = true; }
+            if (snapshot?.state !== 'ready') setTimeout(bootTick, 3000);
+        }
+        bootTick();
         function forceWake() {
             if (window.pywebview && window.pywebview.api) {
                 const button = document.getElementById('wake-btn');

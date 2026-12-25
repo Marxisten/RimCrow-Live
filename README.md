@@ -1,23 +1,25 @@
 # RimCrow Live
 
-**RimWorld 模组管理器 · Live36 · Windows x64**　[English](./README_EN.md)
+**RimWorld 模组管理器 · Live38 · Windows x64**　[English](./README_EN.md)
 
-[下载 Live36 EXE](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live36/RimCrow-Live36.exe) · [校验文件](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live36/RimCrow-Live36.check.json) · [全部版本](https://github.com/Marxisten/RimCrow-Live/releases) · [使用手册](./doc/RimCrow-Live-Windows.md)
+[下载 Live38 EXE](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live38/RimCrow-Live38.exe) · [SHA-256 校验文件](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live38/RimCrow-Live38.check.json) · [全部版本](https://github.com/Marxisten/RimCrow-Live/releases) · [使用手册](./doc/RimCrow-Live-Windows.md)
 
 RimCrow Live 用来管理大型 Mod 清单。你可以在本地版和工坊版之间切换，保存不同环境的加载顺序，再用上一次启动的日志排查冲突、闪退和卡顿。
 
-**Live36 新增「运行问题」**。分析游戏日志后，选中一个 Mod，在「依赖关系」下查看它参与的异常。点击一行就能在图谱里看到对应报错、相关 Mod 和判断依据。
+**Live38 新增逐 Mod 启动耗时。** 点击启用栏里的时间，查看某个 Mod 耗时最多的阶段和历次变化。进入游戏后，还可以用 Dubs 采样，找到点击物品时耗时突增的调用。
 
 ## 功能截图
 
-下面是 Live36 的实际界面，使用示例 Mod 和模拟日志。点击图片可查看大图，或[跳到首次使用步骤](#第一次使用)。
+主界面、启动耗时和运行性能取自 Live38。其余功能沿用 Live36 截图。所有截图均使用演示数据。点击图片可查看大图，或[跳到首次使用步骤](#第一次使用)。
 
-[![主界面的停用、启用和临时列表，以及选中模组的汉化、依赖与运行问题](./doc/assets/live36/zh/main.png)](./doc/assets/live36/zh/main.png)
+[![启用列表右侧显示逐 Mod 启动耗时，左侧显示所选 Mod 的用时变化](./doc/assets/live38/zh/main.png)](./doc/assets/live38/zh/main.png)
 
-**清单与依赖**　选中「极光边境」后，左侧显示缺译数量、可用汉化包和运行问题。中间的连线显示依赖关系，红色名称标出同时启用且相互冲突的 Mod。
+**清单与依赖**　「极光边境」本次加载用了 3 分 57 秒。点击右侧的时间可以查看阶段明细。红色名称标出同时启用且有明确冲突的 Mod。
 
-| **库存枢纽**<br>并排比较工坊、管理器和游戏本地的副本。 | **合集订阅**<br>本例 10 项中缺 2 项，可单独补齐。 |
+| **启动耗时**<br>对照两轮清单，查看加载阶段和单个 Mod 的耗时曲线。 | **运行性能**<br>锁定一次点击后的尖峰，查看当前 Dubs 页里各 Mod 的耗时。 |
 | --- | --- |
+| [![极光边境的 XML 补丁、静态初始化及启动耗时历史](./doc/assets/live38/zh/startup.png)](./doc/assets/live38/zh/startup.png) | [![选中点击后的 92.54 毫秒峰值，查看建造菜单扩展的调用](./doc/assets/live38/zh/runtime.png)](./doc/assets/live38/zh/runtime.png) |
+| **库存枢纽**<br>并排比较工坊、管理器和游戏本地的副本。 | **合集订阅**<br>本例 10 项中缺 2 项，可单独补齐。 |
 | [![三栏库存对照同一模组的来源和更新状态](./doc/assets/live36/zh/inventory.png)](./doc/assets/live36/zh/inventory.png) | [![极光边境合集中的已安装项目与两项缺失内容](./doc/assets/live36/zh/collections.png)](./doc/assets/live36/zh/collections.png) |
 | **切换来源**<br>批量互换本地版和工坊版，保留加载位置。 | **保存前检查**<br>按 Mod 查看依赖，区分未启用和未安装。 |
 | [![多选后按原位置切换八个模组的来源](./doc/assets/live36/zh/sources.png)](./doc/assets/live36/zh/sources.png) | [![北境商路和边境定居点共享一个未启用的依赖](./doc/assets/live36/zh/precheck.png)](./doc/assets/live36/zh/precheck.png) |
@@ -26,17 +28,25 @@ RimCrow Live 用来管理大型 Mod 清单。你可以在本地版和工坊版�
 
 ## 第一次使用
 
-1. 下载 `RimCrow-Live36.exe`，放到有写入权限的固定目录。校验文件可选，使用时与 EXE 放在同一目录，保留原文件名。桌面模式需要 Microsoft Edge WebView2 Runtime。
+1. 下载 `RimCrow-Live38.exe`，放到有写入权限的固定目录。桌面模式需要 Microsoft Edge WebView2 Runtime。
 2. 打开 RimCrow，确认 RimWorld 游戏目录、用户数据目录和 Steam 创意工坊目录，点击「扫描」。
 3. 调整启用列表，按 **Ctrl+S** 保存当前环境的清单。默认环境的清单在 `backups/RimCrow_Active.rml`。
 4. 用 RimCrow 的「启动游戏」完成依赖检查和同步。直接从 Steam 启动会沿用游戏现有的配置。
 
 **从旧版升级**　保存清单并退出旧版，备份原目录后把新 EXE 放进同一目录。保留已有的 `data`、`backups`、`mods`、`tools` 和 `toolmods`。新版和旧版分别存放时，会读取各自目录里的数据。
 
+**校验下载**　「关于」页仍读取旧版校验信息，可能显示 Live36。请在下载目录运行以下命令，对照[发布页](https://github.com/Marxisten/RimCrow-Live/releases/tag/v0.24.19-live38)给出的 SHA-256 或校验文件里 `RimCrow-Live38.exe` 对应的值。
+
+```powershell
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\RimCrow-Live38.exe).Hash
+```
+
 ## 在哪里处理问题
 
 | 遇到的情况 | 操作 |
 | --- | --- |
+| 进入主菜单越来越慢 | 启用 Loading Progress，打开底部「启动耗时 → 记录逐 Mod 耗时」。从 RimCrow 启动到主菜单，点击启用栏中的耗时，再对照上次启动。缺少匹配的实测记录会显示「未测」。 |
+| 想知道哪个 Mod 拖慢绘制或界面 | 打开「Mod 性能分析 → 运行性能 → 接入 Dubs」，下次启动游戏后在 Dubs 选择采样页。复现卡顿，回到 RimCrow 点击尖峰查看。 |
 | 游戏启动失败后只剩本体和 DLC | 点击启动按钮上方的清单状态，对照平台与游戏的差异。游戏重置不会覆盖已保存的平台清单。 |
 | 两个 Mod 的名字变红 | 点击「冲突」查看同时启用且有明确不兼容规则的双方。右键可将指定组合降为警告，也能单独恢复。 |
 | 工坊版换成本地版 | 在启用栏多选后右键「切换来源」。有共存副本时可批量替换，保留原加载位置。 |
@@ -55,6 +65,8 @@ RimCrow Live 用来管理大型 Mod 清单。你可以在本地版和工坊版�
 
 EXE 已包含界面、Steamworks 运行库和采样组件。基础扫描、编辑清单和查看本地日志均可独立使用。
 
+- **[启动耗时](./doc/RimCrow-Live38.md)** 通过 Loading Progress 记录。加载线程与后台任务可以重叠，两列耗时需分开看。旧日志可用于排查启动阶段，缺少逐项数据时无法补出每个 Mod 的用时。
+- **[运行性能](./doc/RimCrow-Live37.md)** 使用 Live37 引入的 Dubs 接入，需要 RimWorld 1.7、RimCrow Companion 和 Dubs Performance Analyzer。只采集当前 Dubs 页的调用。启动和尖峰 AI 分析均手动触发，可能产生费用。
 - **AI 分析与翻译**需要在设置里配置模型。使用远程模型时，所选日志片段或 Mod 文本会发送给配置的服务商。查看已有的运行问题不会重复请求模型。
 - **点击采样**默认关闭。需要 RimWorld 1.7 和已启用的 `RimCrowCompanion` 辅助模组。在「卡顿回看」开启后，下次启动游戏并进入存档或新开局时生效。
 - **工坊下载隧道**需要与此版本匹配的 DepotDownloader 3.4.0，放在 `tools/depotdownloader/DepotDownloader.exe`。本次发布未附带外部工具目录及辅助模组。
@@ -75,18 +87,19 @@ uv run python main.py
 <details>
 <summary>测试与 Windows 打包</summary>
 
-运行 Live36 的相关测试。
+运行启动耗时、运行性能和运行问题的相关测试。
 
 ```powershell
-uv run pytest -q tests/test_runtime_issues.py
-node --test frontend/tests/runtimeIssues.test.mjs
+uv run pytest -q tests/test_startup_api.py tests/test_startup_tracking.py tests/test_startup_profile.py tests/test_mod_profiler.py tests/test_profiler_ai.py tests/test_runtime_issues.py
+node --test frontend/tests/startupProfile.test.mjs frontend/tests/modProfiler.test.mjs frontend/tests/runtimeIssues.test.mjs
 ```
 
-打包前准备 Steamworks SDK 压缩包。要包含点击采样组件，还需 .NET SDK 和 RimWorld 1.7 游戏目录。将示例路径换成实际路径，前端已构建时可跳过重复构建。
+打包前准备 Steamworks SDK 压缩包。要包含点击采样和运行性能组件，还需 .NET SDK 和 RimWorld 1.7 游戏目录。将示例路径换成实际路径，前端已构建时可跳过重复构建。
 
 ```powershell
 uv run python scripts/setup_steamworks_runtime.py --sdk "C:\SDK\steamworks_sdk.zip"
 uv run python scripts/build_timing.py --test --game-dir "C:\Games\RimWorld"
+uv run python scripts/build_profiler.py --test --game-dir "C:\Games\RimWorld"
 uv run python pack_pyinstaller.py --skip frontend,docs,tree,zip
 ```
 

@@ -35,6 +35,15 @@ def _load(context):
     return {"profile": context.profile_id, "runs": [], "draft": None}
 
 
+def launch_snapshots(context):
+    """Only used in-process, so local paths/file fingerprints never reach the webview."""
+    with _LOCK:
+        try:
+            return _load(context)["runs"]
+        except (ValueError, KeyError, TypeError, OSError):
+            return []
+
+
 def _save(context, data):
     path = _path(context)
     path.parent.mkdir(parents=True, exist_ok=True)

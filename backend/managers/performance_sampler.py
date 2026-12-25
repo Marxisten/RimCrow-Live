@@ -1,4 +1,4 @@
-"""Manage only the optional Timing assembly and opt-in flag in our existing Companion."""
+"""Manage independent opt-in assemblies in our existing Companion."""
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -41,16 +41,24 @@ def _our_pack(folder):
 
 
 def configure_sampling(tool_root, resources, game_version, tools_enabled, enabled=None):
+    return _configure("RimCrowTiming", tool_root, resources, game_version, tools_enabled, enabled)
+
+
+def configure_profiler(tool_root, resources, game_version, tools_enabled, enabled=None):
+    return _configure("RimCrowProfiler", tool_root, resources, game_version, tools_enabled, enabled)
+
+
+def _configure(component, tool_root, resources, game_version, tools_enabled, enabled):
     """This setting follows the shared tool pack. No load list or game config writes."""
     if enabled is not None and not isinstance(enabled, bool):
         raise ValueError("invalid flag")
     with _LOCK:
         folder = _safe(Path(tool_root), "RimCrowCompanion")
         version = _safe(folder, "1.7")
-        dest = _safe(_safe(version, "Assemblies"), "RimCrowTiming.dll")
-        flag = _safe(version, "RimCrowTiming.enabled")
-        signature = _safe(version, "RimCrowTiming.sha256")
-        payload = Path(resources) / "build/sampling/RimCrowTiming.dll"
+        dest = _safe(_safe(version, "Assemblies"), f"{component}.dll")
+        flag = _safe(version, f"{component}.enabled")
+        signature = _safe(version, f"{component}.sha256")
+        payload = Path(resources) / f"build/sampling/{component}.dll"
         reason = ""
         if not re.match(r"^1\.7\b", str(game_version or "")):
             reason = "version"

@@ -2,7 +2,15 @@
 
 ## 切换程序
 
-保存当前变更并退出正在运行的 RimCrow，再从桌面「RimCrow 日常版」或原目录打开 `RimCrow-Live36.exe`。程序按可执行文件所在目录读取环境、数据库和管理器库。请一次只运行一个版本。
+保存清单并退出旧版，备份程序目录后，在原目录打开 `RimCrow-Live38.exe`。程序按可执行文件所在目录读取环境、数据库和管理器库。请一次只运行一个版本。若要回退，退出 Live38 再打开保留的旧版 EXE。校验下载请查看[发布说明](https://github.com/Marxisten/RimCrow-Live/releases/tag/v0.24.19-live38)。
+
+## Live38 查看启动耗时
+
+启用 Loading Progress，打开底部「启动耗时 → 记录逐 Mod 耗时」，用 RimCrow 启动到主菜单。点击启用列表右侧的耗时，查看单个 Mod 的阶段明细和历史曲线。「未测」表示没有匹配到同一份 Mod 的计时记录。[查看启动计时与清单对照](./RimCrow-Live38.md)
+
+## Live37 使用 Dubs 追踪运行卡顿
+
+在「Mod 性能分析 → 运行性能」中接入 Dubs，下次进入游戏后，选择 Dubs 的一个采样页，复现卡顿并回看尖峰。需要 RimWorld 1.7、RimCrow Companion 和 Dubs Performance Analyzer。[查看运行性能与采样说明](./RimCrow-Live37.md)
 
 ## Live36 按启动名单核对运行问题
 

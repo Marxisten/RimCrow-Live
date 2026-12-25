@@ -12,7 +12,8 @@ export const useQuickDesk = defineStore('quickDesk', () => {
     return () => { if (views.get(name) === view) views.delete(name) }
   }
   const remember = (mods, app) => {
-    const panel = app.uiState.showModConflicts ? 'showModConflicts' : app.uiState.showLogDrawer ? 'showLogDrawer' : ''
+    const panel = app.uiState.showModProfiler ? 'showModProfiler' :
+      app.uiState.showModConflicts ? 'showModConflicts' : app.uiState.showLogDrawer ? 'showLogDrawer' : ''
     if (!origin.value || panel) {
       const els = typeof document === 'undefined' ? [] : [...document.querySelectorAll('[data-log-position], [data-tour="log-viewer-panel"] *, [data-details-scroll], [data-ai-scroll]')]
       origin.value = {

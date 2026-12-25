@@ -156,6 +156,8 @@
         </span>
       </div>
 
+      <StartupMark v-if="activeRow && !sectionHeader" :mod="modData"/>
+
       <!-- 可替换版本 / 共存同步提示 -->
       <div v-if="!sectionHeader && modNoticeTooltip" :class="[`rounded-4xl cursor-help text-sm font-bold
         hover:scale-110  text-shadow-2xs text-shadow-black hover:shadow-bg-deep/50 transition-all`, modNoticeClass]"
@@ -217,6 +219,7 @@
 <script setup>
 import { computed, nextTick } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
+import StartupMark from '../profiler/StartupMark.vue'
 import { useQuickDesk } from './stores/quickDesk.js'
 const desk = useQuickDesk()
 import { MOD_SIGN_COLORS, ISSUE_TYPE, MOD_TYPE_ICON_MAP, IconSteam, IconSelf, getIssueTitle, getModSignColorLabel, getModTypeLabel, getStoreTypeLabel, isConflictIssueType } from '../../shared/lib/constants'

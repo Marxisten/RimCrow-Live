@@ -119,7 +119,11 @@
     </Teleport>
 
     <div class="hidden xl:flex items-center gap-2 hover:text-text-main">
-      <span>{{ t('ui.status_bar.last_app_run', '上次软件运行') }}：{{ formatDate(appStore.settings.last_run_time) || t('ui.status_bar.never_run', '未运行') }}</span> |
+      <button type="button" data-startup-open class="inline-flex shrink-0 items-center gap-1 text-accent-primary hover:underline"
+        @click="appStore.modProfilerTab='startup';appStore.uiState.showModProfiler=true">
+        <Timer class="size-3.5"/>{{ t('startup.title','启动耗时') }}
+      </button>
+      <span class="hidden 2xl:inline">{{ t('ui.status_bar.last_app_run', '上次软件运行') }}：{{ formatDate(appStore.settings.last_run_time) || t('ui.status_bar.never_run', '未运行') }} |</span>
       <span>{{ t('ui.status_bar.last_game_run', '上次游戏运行') }}：{{ formatDate(profileStore.currentProfile?.last_played_time) || t('ui.status_bar.never_run', '未运行') }}</span> |
       <span>RimWorld {{ profileStore.activeContext.game_version || t('common.status.unknown_version', '版本未知') }}</span>
     </div>
@@ -129,7 +133,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import TaskCenter from './TaskCenter.vue'
-import { ListChecks, ArrowRightLeft, Bot, Download, Image, LoaderCircle, Radar, X, Flag, FlagOff, ScanSearch, Box, Search, Package, Trash2 } from 'lucide-vue-next'
+import { Timer, ListChecks, ArrowRightLeft, Bot, Download, Image, LoaderCircle, Radar, X, Flag, FlagOff, ScanSearch, Box, Search, Package, Trash2 } from 'lucide-vue-next'
 import { useModStore } from '../../features/mod/stores/modStore'
 import { useAppStore } from '../stores/appStore'
 import { useProfileStore } from '../../features/profiles/profileStore'

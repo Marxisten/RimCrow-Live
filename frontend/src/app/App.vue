@@ -10,6 +10,7 @@
       <p class="mt-4 max-w-2xl text-sm leading-7 text-text-dim">
         {{ t('ui.app.sleep.description', '管理器已切换到浏览器静默挂起状态。游戏退出后会自动恢复主界面；也可以手动唤醒。') }}
       </p>
+      <StartupBadge />
       <div class="mt-10 flex flex-wrap items-center justify-center gap-3">
         <button
           class="rounded-full border border-accent-cool/30 bg-accent-cool/12 px-5 py-2.5 text-sm font-bold tracking-wide text-accent-cool transition-all hover:-translate-y-0.5 hover:bg-accent-cool/24 hover:text-text-main"
@@ -228,6 +229,7 @@
     <DiagnosisPage v-if="appStore.uiState.diagnosisPane" />
     <ModConflictCenter v-if="appStore.uiState.showModConflicts || desk.suppressed==='showModConflicts'" :initial-file="appStore.uiState.conflictLogFile"
       @close="appStore.uiState.showModConflicts = false" @open-log="appStore.openConflictLog" />
+    <ModProfiler v-if="appStore.uiState.showModProfiler || desk.suppressed==='showModProfiler'" />
     <LogViewer v-if="appStore.uiState.showLogDrawer || desk.suppressed==='showLogDrawer'" />
 
     <!-- 测试 -->
@@ -351,6 +353,8 @@ import { useCommandStore } from '../shared/commands/commandStore'
 import { startKeybindingRuntime } from '../shared/commands/keybindingRuntime'
 import { registerBuiltinCommands } from './commands/builtinCommands'
 import RimHeader from './shell/RimHeader.vue'
+import StartupBadge from '../features/profiler/StartupBadge.vue'
+import { bindStartupMarks } from '../features/profiler/startupMarks.js'
 import OrderWorkspace from '../features/load-order/OrderWorkspace.vue'
 import GlobalFileDrop from '../shared/components/GlobalFileDrop.vue'
 import StatusBar from './shell/StatusBar.vue'
@@ -382,6 +386,7 @@ const TrialLab=defineAsyncComponent(()=>import('../features/load-order/TrialLab.
 const DiagnosisPage=defineAsyncComponent(()=>import('../features/diagnosis/DiagnosisPage.vue'))
 import { useQuickDesk } from '../features/mod/stores/quickDesk.js'
 const desk = useQuickDesk()
+const ModProfiler = defineAsyncComponent(() => import('../features/profiler/ModProfiler.vue'))
 const ModConflictCenter = defineAsyncComponent(() => import('../features/mod/ModConflictCenter.vue'))
 const LogViewer = defineAsyncComponent(() => import('../features/app-log/LogViewer.vue'))
 const ConflictResolver = defineAsyncComponent(() => import('../features/dialogs/ConflictResolver.vue'))
@@ -421,6 +426,7 @@ const impact = useImpactStore()
 const savePrecheck = useSavePrecheckStore()
 const confirmStore = useConfirmStore()
 const modStore = useModStore()
+bindStartupMarks(appStore,modStore)
 const ruleStore = useRuleStore()
 const groupStore = useGroupStore()
 const orderStore = useOrderStore()

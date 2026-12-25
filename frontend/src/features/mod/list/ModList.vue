@@ -9,6 +9,13 @@
         <div :class="`w-1.5 h-1.5 mr-1 rounded-full bg-accent-${listColor} shadow-lg shadow-accent-primary`"></div>
         <span class="mr-1">{{ title }}</span>
         <ActiveSources v-if="listId === 'active'" />
+        <button v-if="listId === 'active'" type="button" data-startup-marks :aria-pressed="startupMarks.shown"
+          v-tooltip="t('startup.toggleMarks','显示或隐藏启用栏的启动耗时标注')"
+          class="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 py-0.5 text-xs tracking-normal hover:bg-bg-overlay/10"
+          :class="startupMarks.shown ? 'bg-accent-primary/10 text-accent-primary' : 'text-text-dim'"
+          @click.stop="startupMarks.shown=!startupMarks.shown">
+          <Timer class="size-3.5"/>{{ t('startup.badge','耗时') }}
+        </button>
         <span v-if="listId === 'inactive'" class="inline-flex items-center gap-0.5 rounded-md bg-bg-inset/70 p-0.5">
           <button v-for="source in sourceTabs" :key="source.id" type="button" :data-mod-source="source.id"
             :aria-pressed="modStore.inactiveSource === source.id" @click="changeSource(source.id)"
@@ -310,6 +317,8 @@ import { normalizePackageId, normalizePackageToken } from '../lib/modIdentity';
 import { useModListQuery } from './useModListQuery'
 import LocalizationFilter from './LocalizationFilter.vue'
 import ActiveSources from './ActiveSources.vue'
+import { Timer } from 'lucide-vue-next'
+import { useStartupMarks } from '../../profiler/startupMarks.js'
 import { useLocalizationStore } from '../stores/localizationStore'
 import { useModListSections } from './useModListSections'
 import { useModListDrag } from './useModListDrag'
@@ -330,6 +339,7 @@ const props = defineProps({
 const appStore = useAppStore()
 const modStore = useModStore()
 const language = props.listId === 'active' ? useLocalizationStore() : null
+const startupMarks = props.listId === 'active' ? useStartupMarks() : null
 const searchStore = useSearchStore()
 const menuStore = useContextMenuStore()
 const profileStore = useProfileStore()

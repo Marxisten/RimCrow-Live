@@ -55,6 +55,7 @@
           <Crosshair class="size-4" />
         </button>
       </div>
+      <StartupMark v-if="modStore.isPackageActive(selectedMod.package_id)" :mod="selectedMod" detail/>
       <ModBriefToolbar :mod="selectedMod" />
       <ModLocalization :mod="selectedMod" />
       <!-- 遍历布局配置 -->
@@ -588,6 +589,7 @@ import { modSubtitle, missingModTitles } from './lib/modTitles.js'
 import ModRelationStatus from './ModRelationStatus.vue'
 import ModBriefRelations from './ModBriefRelations.vue'
 import ModBriefToolbar from './ModBriefToolbar.vue'
+import StartupMark from '../profiler/StartupMark.vue'
 import ModLocalization from './ModLocalization.vue'
 import { useBriefStore } from './stores/briefStore'
 import { useSearchStore } from './stores/searchStore'

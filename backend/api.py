@@ -4418,6 +4418,14 @@ class API:
             # The next process can truncate or rotate Player.log immediately.
             launch_context = self.active_context if normalized_id == active_id else context
             capture_logs(launch_context)
+            # Both launch paths arrive here before starting RimWorld.
+            try:
+                root = getattr(launch_context, "user_data_path", "") or GameManager.resolve_default_user_data_path()
+                if root and not getattr(getattr(self, "game_monitor", None), "is_game_running", False):
+                    from backend.managers.startup_tracking import apply_pending
+                    apply_pending(root)
+            except (OSError, RuntimeError, TypeError, ValueError):
+                logger.warning("Loading Progress 记录开关未生效，保留待处理设置", exc_info=True)
             try:
                 if isinstance(getattr(launch_context, 'backup_dir', None), (str, Path)):
                     trial_lab.start(target, ModDAO.get_profile_mods(launch_context),
@@ -6191,6 +6199,173 @@ class API:
                 TOOL_MODS_DIR, BASE_RESOURCE_DIR, ctx.game_version, settings.config.enable_tool_mods, enabled))
         except (OSError, RuntimeError, ValueError):
             return ApiResponse.error("无法更改点击采样，请检查辅助模组及文件权限。", code="LOG.SAMPLING_FAILED")
+
+    def monitor_startup_progress(self):
+        from backend.managers.startup_impact import idle_display, idle_progress
+        from backend.managers.startup_signals import process_start
+        if not getattr(getattr(self, "game_monitor", None), "is_game_running", False):
+            return None
+        try:
+            status = self._get_runtime_session_data()
+            ctx = self.active_context
+            if ctx and (status.get("profile_id") or ctx.profile_id) == ctx.profile_id:
+                raw = ctx.user_data_path
+            else:
+                _, raw, _, _ = self._resolve_game_log_scope("runtime")
+                if not raw:
+                    return None
+            root = Path(raw or GameManager.resolve_default_user_data_path())
+            return idle_display(idle_progress(root, process_start(root, status)))
+        except (OSError, ValueError, OverflowError, RuntimeError, TypeError):
+            return None
+
+    def startup_profiler_state(self, profile_id: str, enabled=None):
+        from backend.managers.startup_tracking import configure, live_stage, safe
+        from backend.managers.startup_signals import process_start
+        ctx = self.active_context
+        if not ctx or profile_id != ctx.profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        try:
+            root = Path(ctx.user_data_path or GameManager.resolve_default_user_data_path())
+            status = self._get_runtime_session_data()
+            busy = (status.get("state") in ("running", "launching")
+                    or getattr(getattr(self, "game_monitor", None), "is_game_running", False))
+            state = configure(root)
+            folder = ""
+            if not state["available"]:
+                candidates = ModDAO.get_startup_assets(ctx, "ilyvion.loadingprogress")
+                if len(candidates) == 1:
+                    folder = Path(candidates[0]["path"]).name
+                    state = configure(root, folder=folder)
+            if self.active_context is not ctx:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            if enabled is not None:
+                state = configure(root, enabled, running=busy, folder=folder)
+            report = safe(root, root / "StartupImpactData.xml")
+            here = busy and (status.get("profile_id") or profile_id) == profile_id
+            start = process_start(root, status) if here else None
+            state.update(live=live_stage(root, here, process_started=start), running=bool(here),
+                         report=str(report.stat().st_mtime_ns) if report.is_file() else "")
+            return ApiResponse.success(state)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return ApiResponse.error("无法读取或更改启动记录设置。", code="PROFILER.SETUP")
+
+    def startup_profiler_marks(self, profile_id: str, stamp: str = ""):
+        from backend.managers.startup_profile import startup_marks
+        ctx = self.active_context
+        if not ctx or profile_id != ctx.profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        try:
+            root = ctx.user_data_path or GameManager.resolve_default_user_data_path()
+            if not root:
+                raise ValueError("missing root")
+            data = startup_marks(root, lambda: trial_lab.launch_snapshots(ctx), stamp)
+            if self.active_context is not ctx:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            return ApiResponse.success(data)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, OverflowError):
+            return ApiResponse.error("启动记录已轮换，请刷新。", code="PROFILER.EXPIRED")
+
+    def startup_profiler_read(self, profile_id: str, session: str = "", baseline: str = ""):
+        from backend.managers.game_log_archive import history_files
+        from backend.managers.startup_profile import read_startup, add_evidence
+        ctx = self.active_context
+        if not ctx or profile_id != ctx.profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        try:
+            root = ctx.user_data_path or GameManager.resolve_default_user_data_path()
+            if not root:
+                raise ValueError("missing root")
+            archived = [r["path"] for r in history_files(ctx) if r["original"] == "Player.log"]
+            view = read_startup(root, trial_lab.launch_snapshots(ctx), archived, session, baseline)
+            if view["rows"] and view["current"]["signals"]:
+                add_evidence(view, ModDAO.get_startup_assets(ctx))
+            if self.active_context is not ctx:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            return ApiResponse.success(view)
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            return ApiResponse.error("启动记录已轮换，请刷新。", code="PROFILER.EXPIRED")
+
+    def startup_profiler_analyze(self, profile_id: str, session: str, baseline: str = ""):
+        from backend.ai.startup_ai import analyze, evidence
+        ctx = self.active_context
+        if not ctx or profile_id != ctx.profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        check = self._ai_check_enable_with_config()
+        if check["status"] != "success":
+            return check
+        response = self.startup_profiler_read(profile_id, session, baseline)
+        if response["status"] != "success":
+            return response
+        try:
+            view = response["data"]
+            if not view["current"] or not session:
+                raise ValueError("no session")
+            sample = evidence(view)
+            if not sample["rows"]:
+                return ApiResponse.error("还没有可归属的启动数据。", code="PROFILER.NO_SAMPLE")
+            if self.active_context is not ctx:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            result = analyze(self.ai_mgr, sample)
+            if self.active_context is not ctx:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            return ApiResponse.success(result)
+        except Exception:
+            return ApiResponse.error("AI 未返回可用的启动分析。", code="PROFILER.AI_FAILED")
+
+    def mod_profiler_settings(self, profile_id: str, enabled=None):
+        from backend.settings import BASE_RESOURCE_DIR
+        from backend.managers.performance_sampler import configure_profiler
+        ctx = self.active_context
+        if not ctx or profile_id != ctx.profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        try:
+            return ApiResponse.success(configure_profiler(
+                TOOL_MODS_DIR, BASE_RESOURCE_DIR, ctx.game_version, settings.config.enable_tool_mods, enabled))
+        except (OSError, RuntimeError, ValueError):
+            return ApiResponse.error("无法更改 Dubs 数据接入，请检查辅助模组及文件权限。", code="PROFILER.SETUP")
+
+    def mod_profiler_read(self, profile_id: str, session: str = "", until: int = 0, seconds: int = 5,
+                          page: str = "", after: int = 0):
+        from backend.managers.mod_profiler import read_profile
+        ctx = self.active_context
+        if not ctx or profile_id != ctx.profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        try:
+            root = ctx.user_data_path or GameManager.resolve_default_user_data_path()
+            if not root:
+                raise ValueError("missing root")
+            view = read_profile(root, session, until, seconds, page, after)
+            if self.active_context is not ctx:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            return ApiResponse.success(view)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return ApiResponse.error("性能片段不可用，请刷新后重试。", code="PROFILER.EXPIRED")
+
+    def mod_profiler_analyze(self, profile_id: str, session: str, page: str, at: int, cycle: int, until: int):
+        """Resolve the selected point locally. Never forward a caller-provided prompt or raw recording."""
+        from backend.ai.profiler_ai import analyze, evidence
+        if not self.active_context or self.active_context.profile_id != profile_id:
+            return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+        check = self._ai_check_enable_with_config()
+        if check["status"] != "success":
+            return check
+        view = self.mod_profiler_read(profile_id, session, until, 5, page)
+        if view["status"] != "success":
+            return view
+        try:
+            sample = evidence(view["data"], at, cycle)
+            if not sample["rows"]:
+                raise ValueError("empty")
+        except (KeyError, TypeError, ValueError):
+            return ApiResponse.error("该采样点已轮换或没有可分析的调用。", code="PROFILER.NO_SAMPLE")
+        try:
+            result = analyze(self.ai_mgr, sample)
+            if not self.active_context or self.active_context.profile_id != profile_id:
+                return ApiResponse.error("当前环境已切换。", code="PROFILER.PROFILE_CHANGED")
+            return ApiResponse.success(result)
+        except Exception:
+            return ApiResponse.error("AI 未返回可用结果，采样仍可回看。", code="PROFILER.AI_FAILED")
 
     def mod_conflict_logs(self, filename: str = ""):
         """Local diagnostics only. The caller may select an enumerated game log, never a path."""

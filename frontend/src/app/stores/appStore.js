@@ -41,6 +41,7 @@ export const useAppStore = defineStore('app', () => {
   })
 
   // === State ===
+  const modProfilerTab = ref('runtime')
   const appVersion = ref('')     // 应用版本号
   const buildMode = ref('')      // 构建模式
   const isLoading = ref(false)   // 加载状态
@@ -65,6 +66,7 @@ export const useAppStore = defineStore('app', () => {
     disabledModTarget: '',
     diagnosisPane: null,
     showLogDrawer: false,        // 是否显示日志抽屉
+    showModProfiler: false,
     showTestDrawer: false,       // 是否显示测试抽屉
     showRuleDrawer: false,       // 是否显示规则抽屉
     showProfileDrawer: false,    // 是否显示环境抽屉
@@ -1994,7 +1996,7 @@ export const useAppStore = defineStore('app', () => {
 
   return {
     // 基础状态
-    appVersion, buildMode, uiState, settings, settingsReady, isLoading, isDownloading, isScanRunning, updateState, translationModeEnabled,
+    appVersion, buildMode, modProfilerTab, uiState, settings, settingsReady, isLoading, isDownloading, isScanRunning, updateState, translationModeEnabled,
     themes, currentTheme, userThemes, themeEditor, packageTransferDialog, recommendationExportDialog,
     // 布局与运行态
     remoteImageCache, translationProviders, isTranslationProvidersLoaded, translationLanguageOptions, isTranslationLanguageOptionsLoaded, uiLanguageOptions, isUiLanguageOptionsLoaded, DEFAULT_DETAILS_LAYOUT, DETAILS_LAYOUT_MAPS, DEFAULT_MAIN_LAYOUT, MAIN_LAYOUT_MAPS, SIDEBAR_TABS, activeSidebarTab, isGameRunning, isSuspended, runtimeSession, upgradeContext,
