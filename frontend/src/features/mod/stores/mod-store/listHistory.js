@@ -12,6 +12,7 @@ export const useModListHistory = ({
   activeLoadVersionToken,
   dataVersion,
   normalizeHistoryModIds,
+  normalizeCanonicalId,
   resolveStoredMod,
   beforeUndoListHistory,
   restoreSourceChanges,
@@ -98,13 +99,29 @@ export const useModListHistory = ({
   // 记录列表历史记录
   const recordListHistory = ({ before, trackedModIds = [], type = 'list-edit', label = '', undoNotice = null } = {}) => {
     if (isApplyingListHistory.value || !before) return false
-    const after = createListHistorySnapshot(trackedModIds)
+    const at = Date.now()
+    // 按操作前后的包名差集记录。刷新、重排和同包切换来源不算启用。
+    const previous = new Set(before.activeIds.map(normalizeCanonicalId))
+    const added = type === 'refresh-data' ? [] : activeIds.value.filter(id => !previous.has(normalizeCanonicalId(id)))
+    if (added.length) {
+      // 导入、恢复和批量操作可能没有预先列出所有新增项。给撤销保留原时间。
+      const missing = added.filter(id => !Object.hasOwn(before.modTimes, id))
+      Object.assign(before.modTimes, createModTimeSnapshot(missing))
+      for (const id of added) {
+        const mod = resolveStoredMod(id)
+        if (mod && !mod.isMissing && !mod.disabled) {
+          mod.last_active_time = at
+          mod.last_moved_time = at
+        }
+      }
+    }
+    const after = createListHistorySnapshot([...trackedModIds, ...added])
     if (!didListHistorySnapshotChange(before, after)) return false
     pushListHistoryEntry({
       type,
       label,
       undoNotice,
-      at: Date.now(),
+      at,
       before,
       after
     })

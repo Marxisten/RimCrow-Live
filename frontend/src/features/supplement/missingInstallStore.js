@@ -839,10 +839,6 @@ export const useMissingInstallStore = defineStore('missingInstall', () => {
     }, async () => {
       if (!await modStore.smartInsertMods(replacementIds, originalIds)) return false
       modStore.removeUnavailableIdsCompletely(originalIds)
-      modStore.takeModListByIds(replacementIds).forEach(mod => {
-        mod.last_moved_time = Date.now()
-        mod.last_active_time = Date.now()
-      })
       modStore.updateInactiveIds()
       return true
     })

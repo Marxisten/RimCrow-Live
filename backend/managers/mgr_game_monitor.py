@@ -1,7 +1,9 @@
 import os
+import re
 import time
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 import ctypes
 import psutil
@@ -10,9 +12,38 @@ from backend.settings import DATA_DIR
 from backend.settings import settings
 from backend.managers.mgr_game import GameManager
 from backend.managers.game_log_archive import schedule_capture
+from backend.managers.order_workspace import _read as read_order_tokens
 from backend.utils.logger import logger
 from backend.utils.event_bus import EventBus
 from backend.static_page import build_idle_home_html, build_idle_logs_html
+
+
+_WORKSHOP_JOB = re.compile(
+    r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] \[AppID 294100\] "
+    r"(Starting|Finished) Workshop download job\b"
+)
+
+
+def _workshop_job_since(steam_root, requested_ms, now_ms):
+    """Only observe RimWorld's own job for this request. Missing logs are normal."""
+    if not steam_root:
+        return None
+    try:
+        with (Path(steam_root) / "logs" / "workshop_log.txt").open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 256 * 1024))
+            lines = stream.read(256 * 1024).decode("utf-8", errors="replace").splitlines()
+        for line in reversed(lines):
+            match = _WORKSHOP_JOB.match(line)
+            if not match:
+                continue
+            stamp = int(time.mktime(time.strptime(match[1], "%Y-%m-%d %H:%M:%S"))) * 1000
+            if stamp < requested_ms - 1000:
+                break
+            if stamp <= now_ms + 1000:
+                return match[2], stamp
+    except (OSError, ValueError, OverflowError, TypeError):
+        pass
+    return None
 
 
 @dataclass
@@ -24,6 +55,7 @@ class RuntimeSession:
     source: str = "manager"
     launch_mode: str = "unknown"
     has_launch_args: bool = False
+    workshop_pending: bool = False
     requested_at: int | None = None
     deadline_at: int | None = None
     started_at: int | None = None
@@ -37,6 +69,7 @@ class RuntimeSession:
             "source": str(self.source or ""),
             "launch_mode": str(self.launch_mode or ""),
             "has_launch_args": bool(self.has_launch_args),
+            "workshop_pending": bool(self.workshop_pending),
             "requested_at": self.requested_at,
             "deadline_at": self.deadline_at,
             "started_at": self.started_at,
@@ -47,6 +80,9 @@ class RuntimeSession:
 
 class GameMonitor:
     LAUNCH_TIMEOUT_SECONDS = 60
+    STEAM_TIMEOUT_SECONDS = 120
+    WORKSHOP_MAX_SECONDS = 15 * 60
+    STEAM_MODES = ("steam_client", "steam_url")
 
     def __init__(self, api):
         self.api = api
@@ -56,6 +92,9 @@ class GameMonitor:
         self.monitoring_mode = monitoring_mode()
         self.runtime_session = RuntimeSession()
         self.resume_url = None
+        self.retain_inventory = False
+        self.retained_idle = False
+        self._idle_order = None
         # 手动覆写标志，True 表示玩家强制要求唤醒，即使游戏在运行
         self.manual_override_idle = False 
         self.psapi = None
@@ -141,6 +180,8 @@ class GameMonitor:
 
     def begin_launch(self, profile_id: str, launch_mode: str, *, message: str = "", has_launch_args: bool = False) -> RuntimeSession:
         now_ms = int(time.time() * 1000)
+        timeout = self.STEAM_TIMEOUT_SECONDS if launch_mode in self.STEAM_MODES else self.LAUNCH_TIMEOUT_SECONDS
+        self._next_workshop_check = now_ms + 10000
         self.runtime_session = RuntimeSession(
             profile_id=str(profile_id or "").strip(),
             state="launching",
@@ -148,7 +189,7 @@ class GameMonitor:
             launch_mode=str(launch_mode or "unknown").strip() or "unknown",
             has_launch_args=bool(has_launch_args),
             requested_at=now_ms,
-            deadline_at=now_ms + self.LAUNCH_TIMEOUT_SECONDS * 1000,
+            deadline_at=now_ms + timeout * 1000,
             message=message,
         )
         return self.runtime_session
@@ -170,13 +211,33 @@ class GameMonitor:
         )
         return self.runtime_session
 
+    def _check_workshop_wait(self, session, current):
+        if session.launch_mode not in self.STEAM_MODES or not session.requested_at:
+            return
+        limit = session.requested_at + self.WORKSHOP_MAX_SECONDS * 1000
+        if current >= limit or current < getattr(self, "_next_workshop_check", 0):
+            return
+        self._next_workshop_check = current + 10000
+        root = getattr(getattr(self.api, "steam_mgr", None), "steam_dir", None)
+        job = _workshop_job_since(root, session.requested_at, current)
+        if job is None:
+            return
+        phase, timestamp = job
+        session.workshop_pending = phase == "Starting"
+        if session.workshop_pending:
+            self._next_workshop_check = current + 2000
+        # Leave time for the hand-off after Steam finishes committing downloads.
+        grace = (current if session.workshop_pending else timestamp) + 60000
+        session.deadline_at = min(limit, max(session.deadline_at, grace))
+
     def expire_launch_if_needed(self, now_ms: int | None = None) -> RuntimeSession | None:
         session = self.runtime_session
         if session.state != "launching" or not session.deadline_at:
             return None
 
         current = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        if current < int(session.deadline_at):
+        self._check_workshop_wait(session, current)
+        if self.runtime_session is not session or current < int(session.deadline_at):
             return None
 
         return self.mark_launch_failed("launch_timeout", "启动超时，未检测到游戏进程。")
@@ -247,7 +308,15 @@ class GameMonitor:
         while self.running:
             try:
                 game_found = self._detect_game_process()
+                previous = self.runtime_session
+                pending = previous.workshop_pending
                 expired_session = None if game_found else self.expire_launch_if_needed()
+                if not game_found and previous is self.runtime_session and pending != previous.workshop_pending:
+                    logger.info("[Monitor] Steam 工坊更新状态变化: pending=%s", previous.workshop_pending)
+                    EventBus.emit('game-status-changed', {
+                        'running': False, 'runtime_session': previous.to_dict(),
+                        'workshop_pending': previous.workshop_pending,
+                    })
                 if expired_session:
                     EventBus.emit(
                         'game-status-changed',
@@ -281,8 +350,9 @@ class GameMonitor:
                     session, payload = self.mark_stopped()
                     if finished_profile:
                         schedule_capture(self.api, finished_profile, external=external)
-                    EventBus.emit('game-status-changed', payload)
-                    
+                    if not self.retained_idle:
+                        EventBus.emit('game-status-changed', payload)
+
                     # 【核心修复1】：如果用户已经手动唤醒了，不要再去强刷页面！
                     if self.manual_override_idle:
                         logger.info("[Monitor] 游戏退出，但用户已在主界面，跳过页面重载")
@@ -295,10 +365,57 @@ class GameMonitor:
                 # print(f"[Monitor] Error: {e}")
                 time.sleep(5)
 
+    def _game_order(self):
+        context = getattr(self.api, 'active_context', None)
+        return read_order_tokens(getattr(context, 'mods_config_file', None))
+
+    def _suspend_inventory(self):
+        if self.retained_idle:
+            return
+        self._idle_order = self._game_order()
+        self.retained_idle = True
+        try:
+            # Keep the Vue/Pinia application, selection and unsaved edits alive.
+            # Only the small embedded silent view continues to poll the game.
+            EventBus.emit('app-suspending', {
+                'retained': True,
+                'desktop': not self.api.is_browser_runtime(),
+                'view': 'logs' if settings.config.silent_mode_default_view == 'logs' else 'home',
+            })
+            EventBus.pause()
+            scanner = getattr(self.api, 'scanner', None)
+            if scanner:
+                scanner.stop_scan()
+            self._trim_memory()
+        except Exception:
+            logger.exception("[Monitor] 静默模式挂起失败，恢复列表")
+            self._resume_inventory()
+
+    def _resume_inventory(self):
+        if not self.retained_idle:
+            return
+        current, before = self._game_order(), self._idle_order
+        self._idle_order = None
+        self.retained_idle = False
+        EventBus.resume()
+        # Drain pending task notifications in order. No frontend bootstrap,
+        # disk import or unconditional scan is needed for this live window.
+        EventBus.mark_ready()
+        EventBus.emit('game-status-changed', {
+            'running': self.is_game_running, 'runtime_session': self.get_runtime_session_data(),
+        })
+        EventBus.emit('app-resuming', {
+            'retained': True,
+            'config_changed': current is not None and before is not None and current != before,
+            'config_unavailable': current is None,
+        })
+
     def _enter_idle_mode(self):
         """进入静默模式 (原 _on_game_start)"""
         logger.info("[Monitor] 游戏运行中，进入静默模式")
-        # 进入前重新生成静态页，确保最新设置立即生效。
+        if getattr(self, 'retain_inventory', False):
+            return self._suspend_inventory()
+        # Legacy clients without an in-page silent view still need the static files.
         self._create_idle_pages()
         if hasattr(self.api, 'is_browser_runtime') and self.api.is_browser_runtime():
             try:
@@ -337,6 +454,8 @@ class GameMonitor:
     def _exit_idle_mode(self):
         """恢复主界面"""
         logger.info("[Monitor] 恢复主界面")
+        if getattr(self, 'retain_inventory', False):
+            return self._resume_inventory()
         if hasattr(self.api, 'is_browser_runtime') and self.api.is_browser_runtime():
             try:
                 EventBus.resume()

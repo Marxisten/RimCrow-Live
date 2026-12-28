@@ -4,7 +4,13 @@
       <span class="mr-auto inline-flex items-center gap-1 font-semibold text-accent-special">
         <Sparkles class="size-3.5" />{{ t('ui.brief.title', 'AI 简介') }}
       </span>
-      <template v-if="!jobs.busy">
+      <span v-if="jobs.libraryState === 'loading'" class="text-text-dim" data-library-loading>
+        {{ t('ui.brief.loading_cache', '正在读取本地简介…') }}
+      </span>
+      <button v-else-if="jobs.libraryState === 'failed'" @click="jobs.hydrateLibrary()">
+        {{ t('ui.brief.retry_cache', '重试读取本地简介') }}
+      </button>
+      <template v-else-if="!jobs.busy">
         <button v-if="canReadBrief(mod)" data-brief-scope="single" @click="jobs.review('single', mod)"
           :title="ready ? reviewHint : t('ui.brief.hint', '翻译简介并补齐中文标题，分别保存译文和冲突、关联信息。') + ' ' + languageHint">
           {{ ready ? t('ui.brief.review_single', '复核本项') : t('ui.brief.single', '本项') }}
@@ -14,14 +20,14 @@
           {{ hasReadySelection ? t('ui.brief.review_selected', '复核选中 {n}', {n: jobs.selected.length})
             : t('ui.brief.selected', '选中 {n}', { n: jobs.selected.length }) }}
         </button>
-        <button data-brief-scope="all" @click="jobs.run('all')" :disabled="!jobs.inventory.length"
+        <button data-brief-scope="all" @click="jobs.run('all')" :disabled="!jobs.overview.available"
           :title="t('ui.brief.all_hint', '覆盖启用和停用列表，补译缺失的中文标题，检查新增、更新或未完成的简介') + '。' + t('ui.localization.all_hint', '汉化关联仅审核新增或已变化的待确认项。')">
           {{ t('ui.brief.all', '全部') }}
         </button>
       </template>
       <template v-else>
         <span class="min-w-0 flex-1 truncate text-text-soft" data-brief-progress role="status">
-          {{ progressLabel }} {{ jobs.phase === 'language' ? '' : jobs.progress }}
+          {{ progressLabel }} {{ jobs.phase === 'titles' ? titles.progress : jobs.phase === 'language' ? '' : jobs.progress }}
         </span>
         <button v-if="jobs.phase !== 'verify'" data-brief-stop :disabled="jobs.stopping" @click="jobs.stop">{{ jobs.stopping ? t('ui.brief.stopping', '停止中') : t('ui.brief.stop', '停止') }}</button>
       </template>
@@ -42,7 +48,7 @@
         {{ itemStatus || (ready ? t('ui.brief.enqueue_review', '加入复核') : t('ui.brief.enqueue', '加入队列')) }}
       </button>
     </div>
-    <div v-if="!jobs.busy && jobs.resumeCount" class="flex items-center gap-2" data-brief-saved>
+    <div v-if="!jobs.busy && jobs.libraryState === 'ready' && jobs.resumeCount" class="flex items-center gap-2" data-brief-saved>
       <button class="text-accent-primary" data-brief-resume @click="jobs.run('resume')">
         {{ t('ui.brief.resume', '继续上次任务（{n}）', { n: jobs.resumeCount }) }}
       </button>
@@ -65,7 +71,8 @@
         <Check v-if="steps[part.key]" class="size-3" /><Circle v-else class="size-2.5" />
         {{ part.label }}
       </span>
-      <span v-if="jobs.lookup(mod).updated" class="text-accent-warn">{{ t('ui.brief.updated', '已更新') }}</span>
+      <span v-if="jobs.lookup(mod).previous_translation" data-brief-previous class="text-accent-warn">{{ t('ui.brief.previous_description', '旧版译文 · 待更新') }}</span>
+      <span v-else-if="jobs.lookup(mod).updated && steps.translation" class="text-accent-warn">{{ t('ui.brief.reused', '原文未变 · 沿用译文') }}</span>
     </div>
     <details v-if="!jobs.busy && jobs.audit" data-brief-audit
       :open="jobs.audit.scope === 'all' || !jobs.audit.matches" class="rounded border border-border-base px-2 py-1 text-text-soft tabular-nums">
@@ -76,6 +83,12 @@
       <div class="mt-1">
         {{ t('ui.brief.audit_counts', '已审 {from} → {to} · 未审 {pending} → {left}', {
           from: jobs.audit.start.ready, to: jobs.audit.end.ready, pending: jobs.audit.start.pending, left: jobs.audit.end.pending,
+        }) }}
+      </div>
+      <div v-if="jobs.audit.previous && (jobs.audit.previous.titles || jobs.audit.previous.briefs || jobs.audit.previous.reused)"
+        data-previous-summary class="mt-1" :class="jobs.audit.remaining.titles || jobs.audit.remaining.briefs ? 'text-accent-warn' : 'text-accent-success'">
+        {{ t('ui.brief.previous_result', '待更新旧译 · 标题 {titles} → {titlesLeft} · 简介 {briefs} → {briefsLeft} · 沿用 {reused}', {
+          ...jobs.audit.previous, titlesLeft: jobs.audit.remaining.titles, briefsLeft: jobs.audit.remaining.briefs,
         }) }}
       </div>
       <div v-if="jobs.audit.failed || jobs.audit.empty || jobs.audit.unstarted" class="text-accent-warn">
@@ -126,10 +139,12 @@ import { Check, ChevronDown, Circle, Plus, Sparkles } from 'lucide-vue-next'
 import { useModStore } from './stores/modStore'
 import { t } from '../../shared/i18n.js'
 import { useBriefStore } from './stores/briefStore'
+import { useTitleStore } from './stores/titleStore'
 import { canReadBrief } from './lib/briefInventory.js'
 
 const props = defineProps({ mod: Object })
 const jobs = useBriefStore()
+const titles = useTitleStore()
 const mods = useModStore()
 const expanded = ref(false)
 const picked = ref([]), scope=ref(jobs.lastRunIds?.size?'last':'all'), category=ref('')
@@ -138,7 +153,7 @@ const ready = computed(() => isReady(props.mod))
 const hasReadySelection = computed(() => jobs.selected.some(isReady))
 const languageHint = computed(() => t('ui.localization.review_hint', '同时复核候选汉化包，手动指定的归属保持不变。'))
 const reviewHint = computed(() => t('ui.brief.review_hint', '已完成项将重新调用 AI 检查冲突与关联，原文未变时保留译文。可能产生模型费用。') + ' ' + languageHint.value)
-const problems=computed(()=>jobs.inventory.filter(i=>['partial','empty'].includes(jobs.lookup(i).state) || jobs.lookup(i).recheck_failed))
+const problems=computed(()=>jobs.overview.problems)
 const recent=computed(()=>problems.value.filter(i=>jobs.lastRunIds.has(i.path_hash)))
 const scoped=computed(()=>scope.value==='last'?recent.value:problems.value)
 function cause(i) {
@@ -167,6 +182,7 @@ const auditLabel = computed(() => {
   return jobs.audit.matches ? t('ui.brief.audit_match', '本轮核对一致') : t('ui.brief.audit_mismatch', '本轮核对有差异')
 })
 const progressLabel = computed(() => {
+  if (jobs.phase === 'titles') return t('ui.titles.translate', '翻译标题')
   if (jobs.phase === 'local') return t('ui.localization.loading', '核对汉化')
   if (jobs.phase === 'language') return t('ui.localization.reviewing', '复核汉化关联')
   if (jobs.phase === 'verify') return t('ui.brief.verifying', '核对数量')
@@ -217,7 +233,7 @@ const message = computed(() => {
   const brief = jobs.lookup(props.mod)
   if (brief.recheck_failed) return t('ui.brief.review_failed', '复核失败，已保留上次结果') + ' · ' + failureMessage(brief)
   if (brief.state === 'review') return t('ui.brief.review_pending', '兼容清单待复核，点击「本项」只检查关系，保留译文')
-  if (brief.state === 'updated') return t('ui.brief.updated_hint', '已更新，可重新翻译')
+  if (brief.state === 'updated') return brief.previous_translation ? '' : t('ui.brief.updated_hint', '已更新，可重新翻译')
   if (brief.state === 'empty') return t('ui.brief.empty', '未读到简介，可稍后重试')
   if (brief.state !== 'partial') return ''
   return failureMessage(brief)

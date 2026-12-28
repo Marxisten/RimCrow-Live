@@ -1,12 +1,12 @@
 # RimCrow Live
 
-**RimWorld 模组管理器 · Live38 · Windows x64**　[English](./README_EN.md)
+**RimWorld 模组管理器 · Live46 · Windows x64**　[English](./README_EN.md)
 
-[下载 Live38 EXE](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live38/RimCrow-Live38.exe) · [SHA-256 校验文件](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live38/RimCrow-Live38.check.json) · [全部版本](https://github.com/Marxisten/RimCrow-Live/releases) · [使用手册](./doc/RimCrow-Live-Windows.md)
+[下载 Live46 EXE](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live46/RimCrow-Live46.exe) · [SHA-256 校验文件](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live46/RimCrow-Live46.check.json) · [全部版本](https://github.com/Marxisten/RimCrow-Live/releases) · [使用手册](./doc/RimCrow-Live-Windows.md)
 
 RimCrow Live 用来管理大型 Mod 清单。你可以在本地版和工坊版之间切换，保存不同环境的加载顺序，再用上一次启动的日志排查冲突、闪退和卡顿。
 
-**Live38 新增逐 Mod 启动耗时。** 点击启用栏里的时间，查看某个 Mod 耗时最多的阶段和历次变化。进入游戏后，还可以用 Dubs 采样，找到点击物品时耗时突增的调用。
+**[Live46 只补缺少的本地副本](./doc/RimCrow-Live46.md)**。全选后按 **Ctrl+Alt+M**，已有副本和锁定项都会跳过。启动时先显示列表，再读取缓存的 AI 简介和版本历史。退出游戏后保留原来的选中项、筛选和滚动位置。
 
 ## 功能截图
 
@@ -28,23 +28,27 @@ RimCrow Live 用来管理大型 Mod 清单。你可以在本地版和工坊版�
 
 ## 第一次使用
 
-1. 下载 `RimCrow-Live38.exe`，放到有写入权限的固定目录。桌面模式需要 Microsoft Edge WebView2 Runtime。
+1. 下载 `RimCrow-Live46.exe`，放到有写入权限的固定目录。桌面模式需要 Microsoft Edge WebView2 Runtime。
 2. 打开 RimCrow，确认 RimWorld 游戏目录、用户数据目录和 Steam 创意工坊目录，点击「扫描」。
 3. 调整启用列表，按 **Ctrl+S** 保存当前环境的清单。默认环境的清单在 `backups/RimCrow_Active.rml`。
 4. 用 RimCrow 的「启动游戏」完成依赖检查和同步。直接从 Steam 启动会沿用游戏现有的配置。
 
 **从旧版升级**　保存清单并退出旧版，备份原目录后把新 EXE 放进同一目录。保留已有的 `data`、`backups`、`mods`、`tools` 和 `toolmods`。新版和旧版分别存放时，会读取各自目录里的数据。
 
-**校验下载**　「关于」页仍读取旧版校验信息，可能显示 Live36。请在下载目录运行以下命令，对照[发布页](https://github.com/Marxisten/RimCrow-Live/releases/tag/v0.24.19-live38)给出的 SHA-256 或校验文件里 `RimCrow-Live38.exe` 对应的值。
+**校验下载**　主界面顶部应显示 Live46。设置里的「关于」仍读取 Live40 的校验文件，可能显示旧版本号和空白校验结果。请在下载目录运行以下命令，对照[发布页](https://github.com/Marxisten/RimCrow-Live/releases/tag/v0.24.19-live46)给出的 SHA-256 或校验文件里 `RimCrow-Live46.exe` 对应的值。
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\RimCrow-Live38.exe).Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\RimCrow-Live46.exe).Hash
 ```
 
 ## 在哪里处理问题
 
 | 遇到的情况 | 操作 |
 | --- | --- |
+| 让本次跑通的版本继续生效 | 在启用栏打开[版本锁定](./doc/RimCrow-Live43.md)，预览后确认。游戏使用锁定的本地副本，Steam 仍可更新工坊文件。 |
+| 想找刚订阅的 Mod | 按[订阅时间](./doc/RimCrow-Live45.md)排序。停用栏默认隐藏已启用 Mod 的另一份安装，点[显示副本](./doc/RimCrow-Live44.md)可查看。 |
+| 想让本地副本跟进工坊 | 右键选[从 Steam 更新本地](./doc/RimCrow-Live46.md)。同版本和锁定项跳过。版本不同或缺少版本号时，文件有变化才备份并整份替换。 |
+| Mod 更新后想保留中文标题和简介 | 能确认来源的[旧译](./doc/RimCrow-Live39.md)会继续显示。可单独重译标题，或在「AI 简介 → 全部」中核对待更新数量。 |
 | 进入主菜单越来越慢 | 启用 Loading Progress，打开底部「启动耗时 → 记录逐 Mod 耗时」。从 RimCrow 启动到主菜单，点击启用栏中的耗时，再对照上次启动。缺少匹配的实测记录会显示「未测」。 |
 | 想知道哪个 Mod 拖慢绘制或界面 | 打开「Mod 性能分析 → 运行性能 → 接入 Dubs」，下次启动游戏后在 Dubs 选择采样页。复现卡顿，回到 RimCrow 点击尖峰查看。 |
 | 游戏启动失败后只剩本体和 DLC | 点击启动按钮上方的清单状态，对照平台与游戏的差异。游戏重置不会覆盖已保存的平台清单。 |
@@ -87,11 +91,11 @@ uv run python main.py
 <details>
 <summary>测试与 Windows 打包</summary>
 
-运行启动耗时、运行性能和运行问题的相关测试。
+运行本地副本、版本锁定、静默恢复和性能分析的相关测试。
 
 ```powershell
-uv run pytest -q tests/test_startup_api.py tests/test_startup_tracking.py tests/test_startup_profile.py tests/test_mod_profiler.py tests/test_profiler_ai.py tests/test_runtime_issues.py
-node --test frontend/tests/startupProfile.test.mjs frontend/tests/modProfiler.test.mjs frontend/tests/runtimeIssues.test.mjs
+uv run pytest -q tests/test_startup_api.py tests/test_startup_tracking.py tests/test_startup_profile.py tests/test_mod_profiler.py tests/test_profiler_ai.py tests/test_runtime_issues.py tests/test_coexist_fill.py tests/test_retained_idle.py tests/test_inventory_startup.py tests/test_version_locks.py
+node --test frontend/tests/startupProfile.test.mjs frontend/tests/modProfiler.test.mjs frontend/tests/runtimeIssues.test.mjs frontend/tests/coexistPlan.test.mjs frontend/tests/versionLocks.test.mjs
 ```
 
 打包前准备 Steamworks SDK 压缩包。要包含点击采样和运行性能组件，还需 .NET SDK 和 RimWorld 1.7 游戏目录。将示例路径换成实际路径，前端已构建时可跳过重复构建。

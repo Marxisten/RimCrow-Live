@@ -81,6 +81,9 @@
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1 text-sm font-medium text-text-main">
                     <span class="truncate">{{ displayMods[virtualRow.index]?.alias_name || displayMods[virtualRow.index]?.name || displayMods[virtualRow.index]?.package_id }}</span>
+                    <span v-if="sortBy === 'time_subscribed'" class="shrink-0 text-[0.65rem] tabular-nums text-text-dim">
+                      {{ subscriptionLabel(displayMods[virtualRow.index]) }}
+                    </span>
                     <AlertTriangle v-if="getStrictDisableRestoreTooltip(displayMods[virtualRow.index])" class="size-3.5 shrink-0 text-accent-warning" v-tooltip="getStrictDisableRestoreTooltip(displayMods[virtualRow.index])" />
                   </div>
                   <div class="mt-0.5 truncate font-mono text-[0.65rem] text-text-dim">
@@ -115,7 +118,8 @@ import { useModStore } from './stores/modStore'
 import { IconSelf, IconSteam, MOD_TYPE_ICON_MAP, getModTypeLabel, getSourceTypeLabel } from '../../shared/lib/constants'
 import { formatFileSize } from '../../shared/lib/format'
 import { buildModExternalMenuItem, copyTextToClipboard } from './lib/modContextMenuItems'
-import { t } from '../../shared/i18n.js'
+import { getCurrentLocale, t } from '../../shared/i18n.js'
+import { compareSubscriptions, isObservedSubscription, subscriptionTime } from './lib/subscriptionTime.js'
 
 const appStore = useAppStore()
 const menuStore = useContextMenuStore()
@@ -136,7 +140,8 @@ const sourceOptions = computed(() => [
 ])
 const sortOptions = computed(() => [
   { label: t('ui.disabled_mod_list.sort.mtime', '按修改时间'), value: 'mtime' },
-  { label: t('ui.disabled_mod_list.sort.ctime', '按创建时间'), value: 'ctime' },
+  { label: t('ui.mod_list.sort.by_subscription', '按订阅时间'), value: 'time_subscribed' },
+  { label: t('ui.disabled_mod_list.sort.ctime', '按文件创建时间'), value: 'ctime' },
   { label: t('ui.disabled_mod_list.sort.size', '按文件体积'), value: 'size' },
   { label: t('ui.disabled_mod_list.sort.name', '按名称 A-Z'), value: 'name' },
 ])
@@ -187,16 +192,22 @@ const matchesSource = (mod = {}) => {
   if (sourceFilter.value === 'self') return domain === 'self' || domain === 'tool'
   return domain === sourceFilter.value
 }
+const subscriptionLabel = mod => {
+  const ms = subscriptionTime(mod)
+  return ms ? (isObservedSubscription(mod) ? '≈ ' : '') + new Date(ms).toLocaleString(getCurrentLocale())
+    : t('ui.mod_list.sort.unknown_time', '时间未知')
+}
 const displayMods = computed(() => {
   const list = (modStore.disabledMods || [])
     .filter(mod => mod?.path_hash && matchesSearch(mod) && matchesSource(mod))
     .sort((left, right) => {
+      if (sortBy.value === 'time_subscribed') return compareSubscriptions(left, right, !isSortDesc.value)
       if (sortBy.value === 'name') return String(left.name || left.package_id || '').localeCompare(String(right.name || right.package_id || ''), 'zh-CN')
       if (sortBy.value === 'size') return Number(right.file_size || 0) - Number(left.file_size || 0)
       if (sortBy.value === 'ctime') return Number(right.file_create_time || 0) - Number(left.file_create_time || 0)
       return Number(right.file_modify_time || 0) - Number(left.file_modify_time || 0)
     })
-  return isSortDesc.value ? list : [...list].reverse()
+  return isSortDesc.value || sortBy.value === 'time_subscribed' ? list : [...list].reverse()
 })
 const displayPathHashes = computed(() => displayMods.value.map(mod => mod.path_hash).filter(Boolean))
 

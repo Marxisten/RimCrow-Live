@@ -1113,12 +1113,6 @@ const createEmptySummary = () => ({
       trackedModIds: [...idsToEnable, ...idsToRemove],
     }, async () => {
       if (!await modStore.smartInsertMods(idsToEnable, idsToRemove)) return false
-      if (idsToEnable.length > 0) {
-        modStore.takeModListByIds(idsToEnable).forEach(mod => {
-          mod.last_moved_time = Date.now()
-          mod.last_active_time = Date.now()
-        })
-      }
       modStore.updateInactiveIds()
       return true
     })

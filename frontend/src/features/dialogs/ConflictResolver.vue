@@ -622,7 +622,7 @@ const setItemAction = (group, mod, action) => {
 }
 
 const canLocalize = (mod) => !!mod?.path_hash && !!mod?.workshop_id && ['workshop', 'self'].includes(normalizeStore(mod.store))
-const getLocalizeLabel = (mod) => mod?.is_coexistence ? t('dialog.conflict.menu.sync_local_coexistence', '保存本地版本') : t('dialog.conflict.menu.localize_coexistence', '本地化共存')
+const getLocalizeLabel = () => t('coexistAction.create', '本地化共存（仅补缺）')
 const canUnsubscribe = (mod) => !!mod?.workshop_id && !!mod?.path_hash && normalizeStore(mod.store) === 'workshop'
 const canOpenModPage = (mod) => {
   const info = normalizeModMenuSource(mod)
@@ -808,7 +808,7 @@ const handleLocalize = async (mod) => {
   if (!mod?.path_hash) return
   const store = normalizeStore(mod.store)
   if (!['self', 'workshop'].includes(store)) return
-  await modStore.localizeMods([mod.path_hash], store, { existingCount: mod?.is_coexistence ? 1 : 0 })
+  await modStore.localizeMods([mod], store)
 }
 
 const handleUnsubscribe = async (mod) => {

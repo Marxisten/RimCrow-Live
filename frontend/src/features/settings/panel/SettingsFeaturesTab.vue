@@ -128,7 +128,7 @@ const coexistFolderNameOptions = computed(() => [
   { label: t('ui.mod.option.by_alias', '按别名'), value: 'alias_name' },
 ])
 const linkDeploymentOptions = computed(() => [
-  { label: t('ui.settings.features.link_deployment.incremental', '增量部署（默认）'), value: 'incremental' },
-  { label: t('ui.settings.features.link_deployment.full', '完全重建'), value: 'full' },
+  { label: t('ui.settings.features.link_deployment.incremental', '增量部署（默认）'), value: false },
+  { label: t('ui.settings.features.link_deployment.full', '完全重建'), value: true },
 ])
 </script>

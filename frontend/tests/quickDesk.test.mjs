@@ -17,15 +17,19 @@ test('a second crosshair does not discard first filters, selection and log origi
  const desk=useQuickDesk(), app={uiState:{showLogDrawer:true},activeSidebarTab:'temp',setSidebarTab(t){this.activeSidebarTab=t}}
  const m={inventoryProfileId:'p',selectedIds:['a'],takeModById:id=>id,inactiveSource:'local',setInactiveSource(s){this.inactiveSource=s},selectMods(ids){this.selectedIds=ids}}
  let pos=117
+ m.showInactiveCopies=false
+ m.setShowInactiveCopies=show=>{m.showInactiveCopies=show}
  desk.register('active',{snapshot:()=>pos,restore:n=>{pos=n}})
  desk.remember(m,app)
  pos=880
  m.selectedIds=['b'];m.inactiveSource='all'
+ m.showInactiveCopies=true
  desk.remember(m,app)
  assert.equal(app.uiState.showLogDrawer,false)
  await desk.back(m,app)
  assert.equal(pos,117)
  assert.equal(app.uiState.showLogDrawer,true)
  assert.equal(m.inactiveSource,'local')
+ assert.equal(m.showInactiveCopies,false)
  assert.deepEqual(m.selectedIds,['a'])
 })

@@ -111,10 +111,14 @@ export const useTitleStore = defineStore('modTitles', () => {
 
   async function translate(single, candidates) {
     const id = profile.value
-    const queue = plan(candidates || (single ? [single] : missing.value))
+    const inputs = candidates || (single ? [single] : missing.value)
+    const queue = plan(inputs)
     if (!queue.length || !id) return
+    const stale = new Set(inputs.filter(m => m.previous_title_zh).map(m => m.path_hash))
+    const previous = queue.filter(m => stale.has(m.path_hash)).length
     const accepted = await confirm.confirmAction(t('ui.titles.translate', '翻译标题'),
-      t('ui.titles.cost', '将通过已配置的 AI 翻译 {count} 个缺少中文名的标题，可能产生费用。仅发送原标题，已有译名和简介会保留。', {count: queue.length}),
+      t('ui.titles.cost', '将通过已配置的 AI 翻译 {count} 个标题，可能产生费用。仅发送原标题，简介不受影响。', {count: queue.length}) +
+      (previous ? '\n' + t('ui.titles.previous', '其中 {n} 个标题已改名，重译成功前保留旧译。', { n: previous }) : ''),
       { type: 'info', confirmText: t('ui.brief.start', '开始翻译') })
     if (!accepted || id !== profile.value) return
     const run = begin(queue)

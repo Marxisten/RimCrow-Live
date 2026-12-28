@@ -16,7 +16,7 @@ export const useSearchStore = defineStore('search', () => {
     name: { type: TAG_FIELD_TYPES.STRING, defaultSearch: true, label: t('common.field.name', '名称') },
     title_zh: {
       type: TAG_FIELD_TYPES.STRING, defaultSearch: true, label: t('ui.titles.subtitle', '中文标题'),
-      getter: mod => [mod.title_zh, mod.coexist_workshop_variant?.title_zh, mod.coexist_workshop_variant?.name].filter(Boolean).join(' '),
+      getter: mod => [mod.title_zh || mod.previous_title_zh, mod.coexist_workshop_variant?.title_zh || mod.coexist_workshop_variant?.previous_title_zh, mod.coexist_workshop_variant?.name].filter(Boolean).join(' '),
     },
     alias_name: { type: TAG_FIELD_TYPES.STRING, defaultSearch: true, label: t('common.field.alias_name', '别名') },
     author: { type: TAG_FIELD_TYPES.STRING, suggest: true, defaultSearch: true, label: t('common.field.author', '作者') },

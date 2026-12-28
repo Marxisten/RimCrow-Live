@@ -26,6 +26,28 @@ class TestModAssetMissingState(unittest.TestCase):
         if not db.is_closed():
             db.close()
 
+    def test_only_changes_trigger_refresh_and_reads_do_not_keep_a_write_transaction(self):
+        root = Path(self.temp_dir.name)
+        folder = root / "restored"
+        staging = root / ("copy.__sync_backup_" + "e" * 32)
+        (staging / "About").mkdir(parents=True)
+        (staging / "About/About.xml").write_text("<ModMetaData/>")
+        for i, path in enumerate((folder, staging)):
+            ModAsset.create(path_hash=str(i), package_id="p." + str(i), name="Mod", path=str(path),
+                            source="local", store="local", shadow_paths=[str(root / "gone")])
+        first = ModMaintenanceDAO.find_missing_mods()
+        self.assertEqual(first["removed_count"], 2)
+        self.assertEqual(ModMaintenanceDAO.find_missing_mods()["removed_count"], 0)
+        self.assertEqual(ModAsset.get_by_id("1").state, MOD_ASSET_STATE_DELETED)
+        (folder / "About").mkdir(parents=True)
+        (folder / "About/About.xml").write_text("<ModMetaData/>")
+        self.assertEqual(ModMaintenanceDAO.find_missing_mods()["restored_mods"], ["0"])
+        seen = []
+        with patch("backend.database.dao.os.path.exists", side_effect=lambda p: seen.append(db.in_transaction()) or False):
+            self.assertEqual(ModMaintenanceDAO.clean_invalid_shadow_paths(), 2)
+        self.assertEqual(seen, [False, False])
+        self.assertEqual(ModMaintenanceDAO.clean_invalid_shadow_paths(), 0)
+
     def test_find_missing_marks_deleted_state_and_keeps_last_path(self):
         missing_path = str(Path(self.temp_dir.name) / "Mods" / "LostMod")
         ModAsset.create(

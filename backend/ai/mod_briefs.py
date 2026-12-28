@@ -1,6 +1,7 @@
 """Persistent Chinese Mod descriptions and explicitly mentioned Mod relationships."""
 import hashlib
 import inspect
+from functools import lru_cache
 import json
 import re
 import sqlite3
@@ -410,6 +411,26 @@ def _existing_translation(text, current):
     return text if _chinese_description(text) else ""
 
 
+def _same_asset(mod, record):
+    # The same folder can be reused for another Mod. Older rows lack one or both IDs.
+    def package(row):
+        return str(row.get("canonical_package_id") or row.get("package_id") or "").strip().lower().removesuffix("_steam")
+
+    if package(record) and package(record) != package(mod):
+        return False
+    saved_id = str(record.get("workshop_id") or "").strip()
+    return not saved_id or saved_id == workshop_id(mod)
+
+
+def _previous_translation(record):
+    # Display only. Never feed this field to the model, planner or relation resolver.
+    text = record.get("translation") if (record.get("steps") or {}).get("translation", True) else None
+    for value in (text, record.get("previous_translation")):
+        if isinstance(value, str) and re.search(r"[\u3400-\u9fff]", value):
+            return value
+    return ""
+
+
 def _valid_list(value):
     return isinstance(value, list) and all(isinstance(item, (str, dict)) for item in value)
 
@@ -450,7 +471,14 @@ def _already_translated(text):
             and not re.search(r"[^\W\d_]", re.sub(r"[\u3400-\u9fff]", "", text)))
 
 
-def brief_task(mod, info, current):
+@lru_cache(maxsize=4096)
+def _description_flags(text, wid):
+    # Reuse text-only checks between Workshop and local copies. No decisions,
+    # translations, timestamps or Mod-specific metadata belong in this cache.
+    return _conflict_risk(text), any(extract_links(text, wid))
+
+
+def brief_task(mod, info, current, *, describe=False):
     """Use the same effective text and missing fields for batch planning and individual work."""
     text, _ = _source(mod, info, current)
     done = current.get("steps") or {}
@@ -467,6 +495,13 @@ def brief_task(mod, info, current):
         mode = "translate" if "translation" in fields else "relations"
     short = (not current.get("links") and current.get("state", "new") == "new" and bool(fields) and len(text) <= 500
              and not _LINK.search(text) and not _CONFLICT.search(text) and not review_rows(text))
+    if describe:
+        wid = workshop_id(mod)
+        if len(text) <= 16384:
+            risk, has_links = _description_flags(text, wid)
+        else:
+            risk, has_links = _conflict_risk(text), any(extract_links(text, wid))
+        return dict(text=text, mode=mode, fields=fields, short=short, risk=risk, has_links=has_links)
     return dict(text=text, mode=mode, fields=fields, short=short, risk=_conflict_risk(text))
 
 
@@ -533,13 +568,25 @@ class BriefLibrary:
         return mod["path_hash"] + ("#" + identity if identity else "")
 
     @staticmethod
-    def _state(mod, info, record):
-        text, _ = _source(mod, info, record or {})
+    def _state(mod, info, record, revision=None):
+        if record and not _same_asset(mod, record):
+            record = None
+        text, source = _source(mod, info, record or {})
         steps = dict.fromkeys(_FIELDS, False)
         usage = {"tokens": 0, "estimated": False}
         if not record or not text or _normalize(record.get("source_text")) != text:
             steps["translation"] = _chinese_description(text)
-            return dict(state="updated" if record else "new", updated=False, steps=steps, usage=usage)
+            pending = dict(state="updated" if record else "new", updated=False, steps=steps, usage=usage)
+            if record:
+                # "View original" must show the new source, even for an offline retry.
+                # Keep the old text separate from all current completion flags and tags.
+                pending.update(source_text=text, source=source)
+                previous = _previous_translation(record)
+                if steps["translation"]:
+                    pending["translation"] = text
+                elif previous:
+                    pending["previous_translation"] = previous
+            return pending
 
         # Live9–13 did not track per-field completion. Infer it only from fields actually present.
         current = dict(record, source_text=text, usage=usage)
@@ -556,6 +603,7 @@ class BriefLibrary:
         steps["translation"] = bool(translation)
         if translation:
             current["translation"] = translation
+            current.pop("previous_translation", None)
         else:
             current.pop("translation", None)
         for key in _RELATIONS:
@@ -567,7 +615,7 @@ class BriefLibrary:
             current.update({key: refs[key] for key in _RELATIONS if steps[key]})
 
         metadata = record.get("metadata_revision")
-        current["updated"] = bool(record.get("updated") or (metadata and metadata != _metadata_revision(mod)))
+        current["updated"] = bool(record.get("updated") or (metadata and metadata != (revision or _metadata_revision(mod))))
         current["steps"] = steps
         current["state"] = "ready" if all(steps.values()) else "partial"
         if current["state"] == "ready" and not record.get("review_version") and review_rows(text):
@@ -586,13 +634,13 @@ class BriefLibrary:
                 current.pop("resume", None)
         return current
 
-    def _lookup(self, mod, info, records):
+    def _lookup(self, mod, info, records, revision=None):
         snapshot = records.get(self._key(mod))
         latest = records.get(mod["path_hash"])
-        state = self._state(mod, info, snapshot or latest)
+        state = self._state(mod, info, snapshot or latest, revision)
         if snapshot and latest and snapshot is not latest and state["state"] != "ready":
             # A different local snapshot can share this exact Workshop description.
-            other = self._state(mod, info, latest)
+            other = self._state(mod, info, latest, revision)
             if other["state"] == "ready" and _source(mod, info, snapshot) == _source(mod, info, latest):
                 return other
         return state
@@ -609,12 +657,12 @@ class BriefLibrary:
             info = details.get(wid) or {}
             fallback = info.get("source") == "http"
             mod["brief_needs_steam"] = bool(wid and (not info.get("description") or fallback))
-            current = mod["ai_brief"] = self._lookup(mod, info, saved)
-            task = brief_task(mod, info, current)
             metadata = _metadata_revision(mod)
+            current = mod["ai_brief"] = self._lookup(mod, info, saved, metadata)
+            task = brief_task(mod, info, current, describe=True)
             mod["brief_revision"] = _digest([metadata, task["text"]])
             mod["brief_mode"] = "relations" if current["steps"]["translation"] else "translate"
-            mod["brief_has_links"] = any(extract_links(task["text"], wid))
+            mod["brief_has_links"] = task["has_links"]
             if mod["brief_has_links"] or fallback:
                 report = current.get("links") or {}
                 age = time.time() - report.get("checked", 0)
@@ -671,6 +719,9 @@ class BriefLibrary:
                 record["links"] = report
                 record["link_digest"] = report.get("digest", "")
             self._complete(mod, text, current, record, request, recheck=recheck)
+            if not record["steps"]["translation"] and current.get("previous_translation"):
+                # Save checkpoints for the NEW text without losing the last readable translation.
+                record["previous_translation"] = current["previous_translation"]
             if retained and record["state"] != "ready":
                 diagnostics = {k: v for k, v in record.items() if k.startswith("failure_")}
                 return dict(retained, state="partial", retained=True, usage=record["usage"], **diagnostics)

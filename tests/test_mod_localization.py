@@ -239,3 +239,34 @@ def test_overlapping_and_composite_packs_are_grouped_not_double_counted(tmp_path
     groups = snap['assets']['ship.mod']['groups']
     assert sum(g['count'] for g in groups if g['packs']) == 2
     assert [g['packs'] for g in groups if 'Fuel' in g['examples']] == [['addon.zh', 'ship.mod.zh']]
+
+
+def test_fast_inventory_reuses_assembly_but_rechecks_rules_versions_and_deep_scans(tmp_path, monkeypatch):
+    from backend import mod_localization
+    ship, pack = example(tmp_path)
+    index = LocalizationIndex(tmp_path / 'fast.sqlite')
+    rows = [ship, pack]
+    builds = []
+    assemble = mod_localization._assemble
+    def record(*args):
+        builds.append(args[0])
+        return assemble(*args)
+    monkeypatch.setattr(mod_localization, '_assemble', record)
+    def inspect(**options):
+        return index.inventory('default', rows, '1.7', [], **options)
+    original = inspect(deep=False)
+    assert inspect(deep=False) == original
+    assert builds == ['default']
+    pack['language_pack_owner_result'] = {'owners': [{'package_id':'extra'}]}
+    inspect(deep=False)
+    assert len(builds) == 2
+    inspect(deep=False, user_rules={'ship.mod.zh':{'languagePackOwners':{'replace':True}}})
+    assert len(builds) == 3
+    ship['local_version_id'] = 'second'
+    inspect(deep=False)
+    inspect(deep=True)
+    assert len(builds) == 5
+    assert inspect(deep=False)['assets']
+    assert len(builds) == 5
+    index.inventory('other', rows, '1.7', [], deep=False)
+    assert builds[-1] == 'other'

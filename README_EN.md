@@ -1,12 +1,12 @@
 # RimCrow Live
 
-**RimWorld mod manager · Live38 · Windows x64**　[简体中文](./README.md)
+**RimWorld mod manager · Live46 · Windows x64**　[简体中文](./README.md)
 
-[Download Live38 EXE](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live38/RimCrow-Live38.exe) · [SHA-256 file](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live38/RimCrow-Live38.check.json) · [All releases](https://github.com/Marxisten/RimCrow-Live/releases) · [Windows guide in Chinese](./doc/RimCrow-Live-Windows.md)
+[Download Live46 EXE](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live46/RimCrow-Live46.exe) · [SHA-256 file](https://github.com/Marxisten/RimCrow-Live/releases/download/v0.24.19-live46/RimCrow-Live46.check.json) · [All releases](https://github.com/Marxisten/RimCrow-Live/releases) · [Windows guide in Chinese](./doc/RimCrow-Live-Windows.md)
 
 RimCrow Live helps you manage large RimWorld mod lists. Switch between local and Workshop copies, save a load order for each profile, and use the last launch log to investigate crashes, conflicts and stutters.
 
-**Live38 adds per-mod startup times.** Select a time in the active list to see where a mod spent time and how it changed across launches. During play, use Dubs to inspect which calls spiked when you clicked an item.
+**[Live46](./doc/RimCrow-Live46.md) lets you create missing local copies in bulk.** Select your mods and press **Ctrl+Alt+M**. Existing copies and locked versions stay intact. RimCrow now shows the list before loading cached AI summaries and version history. When the game exits, your selection, filters and scroll position are still there.
 
 ## Screenshots
 
@@ -28,23 +28,27 @@ The main window and both performance views show Live38. The other screenshots sh
 
 ## First launch
 
-1. Download `RimCrow-Live38.exe` and place it in a permanent folder you can write to. Desktop mode requires the Microsoft Edge WebView2 Runtime.
+1. Download `RimCrow-Live46.exe` and place it in a permanent folder you can write to. Desktop mode requires the Microsoft Edge WebView2 Runtime.
 2. Open RimCrow, check the RimWorld installation, user data and Steam Workshop paths, then scan for mods.
 3. Edit the active list and press **Ctrl+S** to save it to the current profile. The default profile stores its list in `backups/RimCrow_Active.rml`.
 4. Launch RimWorld through RimCrow to check dependencies and sync the list. Starting the game directly through Steam uses the existing game configuration.
 
 **Upgrading from an earlier build** — Save your list, exit the old version and back up its folder. Put the new EXE in that same folder. Keep the existing `data`, `backups`, `mods`, `tools` and `toolmods` directories. Copies in separate folders use separate data.
 
-**Verify the download**  The About panel still reads older verification metadata and may show Live36. Run this in the download folder and compare the result with the [release SHA-256](https://github.com/Marxisten/RimCrow-Live/releases/tag/v0.24.19-live38) or the `RimCrow-Live38.exe` entry in the JSON file.
+**Verify the download**  Look for Live46 in the main window. The About tab still reads the Live40 verification file and may show an old version and an empty result. Run this in the download folder and compare the result with the [release SHA-256](https://github.com/Marxisten/RimCrow-Live/releases/tag/v0.24.19-live46) or the `RimCrow-Live46.exe` entry in the JSON file.
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\RimCrow-Live38.exe).Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\RimCrow-Live46.exe).Hash
 ```
 
 ## Common tasks
 
 | Situation | What to do |
 | --- | --- |
+| Keep a working version | Open [Version locks](./doc/RimCrow-Live43.md) in the active list and review the changes before applying them. The game uses the pinned local copy. Steam can still update Workshop files. |
+| Find recently subscribed mods | Sort by [Subscription date](./doc/RimCrow-Live45.md). The inactive list hides alternate copies of active mods by default. Select [Show copies](./doc/RimCrow-Live44.md) to see them. |
+| Refresh local copies | Right-click and choose [Update local copies from Steam](./doc/RimCrow-Live46.md). Matching versions and locked copies are skipped. If versions differ or either is missing, RimCrow backs up and replaces the local folder only when the files differ. |
+| Keep Chinese titles and summaries after an update | [Previous translations](./doc/RimCrow-Live39.md) stay visible when RimCrow can identify their source. Refresh titles separately or review pending changes before a bulk AI summary update. |
 | Getting to the main menu takes longer | Enable Loading Progress and choose **Startup time → Record Mod timings**. Launch through RimCrow. At the menu, select a time in the active list to compare launches. **N/A** means there is no matching measurement. |
 | A click or a drawing call causes a slowdown | Turn on **Mod performance → Runtime → Connect Dubs**. Launch the game again, select a Dubs tab and reproduce the stutter. Return to RimCrow and select a spike. |
 | Only Core and DLC remain after a failed launch | Select the list status above the launch button to compare the game configuration with the saved profile. A game reset leaves your saved list intact. |
@@ -87,11 +91,11 @@ uv run python main.py
 <details>
 <summary>Tests and Windows packaging</summary>
 
-Run the startup, profiling and runtime issue tests.
+Run the tests for local copies, version locks, session restoration and performance analysis.
 
 ```powershell
-uv run pytest -q tests/test_startup_api.py tests/test_startup_tracking.py tests/test_startup_profile.py tests/test_mod_profiler.py tests/test_profiler_ai.py tests/test_runtime_issues.py
-node --test frontend/tests/startupProfile.test.mjs frontend/tests/modProfiler.test.mjs frontend/tests/runtimeIssues.test.mjs
+uv run pytest -q tests/test_startup_api.py tests/test_startup_tracking.py tests/test_startup_profile.py tests/test_mod_profiler.py tests/test_profiler_ai.py tests/test_runtime_issues.py tests/test_coexist_fill.py tests/test_retained_idle.py tests/test_inventory_startup.py tests/test_version_locks.py
+node --test frontend/tests/startupProfile.test.mjs frontend/tests/modProfiler.test.mjs frontend/tests/runtimeIssues.test.mjs frontend/tests/coexistPlan.test.mjs frontend/tests/versionLocks.test.mjs
 ```
 
 Packaging requires a Steamworks SDK archive. To include the optional click sampler and runtime profiler, install the .NET SDK and point the build script at your RimWorld 1.7 folder. Replace the example paths below with your own. These commands reuse the frontend build from the previous step.

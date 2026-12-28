@@ -1,5 +1,5 @@
 <template>
-  <div v-if="appStore.isSuspended" class="relative h-screen w-full overflow-hidden font-sans select-none bg-bg-deep text-text-main">
+  <div v-if="appStore.isSuspended" data-silent-overlay class="fixed inset-0 z-[2147483646] h-screen w-full overflow-hidden font-sans select-none bg-bg-deep text-text-main">
     <div class="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(var(--rgb-accent-cool),0.12),transparent_28%)]"></div>
     <div class="relative z-10 flex h-full flex-col items-center justify-center px-6 text-center">
       <div class="mb-5 inline-flex items-center gap-2 rounded-full border border-accent-cool/20 bg-accent-cool/8 px-4 py-1.5 text-xs font-bold uppercase tracking-[0.22em] text-accent-cool">
@@ -10,7 +10,7 @@
       <p class="mt-4 max-w-2xl text-sm leading-7 text-text-dim">
         {{ t('ui.app.sleep.description', '管理器已切换到浏览器静默挂起状态。游戏退出后会自动恢复主界面；也可以手动唤醒。') }}
       </p>
-      <StartupBadge />
+      <StartupBadge v-if="!appStore.silentView" />
       <div class="mt-10 flex flex-wrap items-center justify-center gap-3">
         <button
           class="rounded-full border border-accent-cool/30 bg-accent-cool/12 px-5 py-2.5 text-sm font-bold tracking-wide text-accent-cool transition-all hover:-translate-y-0.5 hover:bg-accent-cool/24 hover:text-text-main"
@@ -20,9 +20,10 @@
         </button>
       </div>
     </div>
+    <SilentDesktop v-if="appStore.silentView" :initial-view="appStore.silentView" />
   </div>
 
-  <div v-else id="app-shell" class="relative h-screen w-full flex flex-col p-1 overflow-hidden font-sans bg-bg-deep text-text-main select-none">
+  <div :inert="appStore.isSuspended" :class="{ invisible: appStore.isSuspended }" id="app-shell" class="relative h-screen w-full flex flex-col p-1 overflow-hidden font-sans bg-bg-deep text-text-main select-none">
     <RimHeader class="z-500" />
 
     <!-- 主工作区 -->
@@ -157,9 +158,9 @@
                           hover:bg-accent-success/85 hover:shadow-accent-success/40 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
                     @click="runBaseAction('launch', () => appStore.launchGame())"
                   >
-                    <LoaderCircle v-if="baseActionPending === 'launch'" class="size-4 animate-spin" />
+                    <LoaderCircle v-if="launching" class="size-4 animate-spin" />
                     <svg v-else class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg>
-                    {{ baseActionPending === 'launch' ? t('ui.app.actions.launching', '启动中...') : t('ui.app.actions.launch_game', '启动游戏') }}
+                    {{ launchLabel }}
                   </button>
 
                   </div>
@@ -333,6 +334,7 @@
 </template>
 
 <script setup>
+import SilentDesktop from './SilentDesktop.vue'
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick, defineAsyncComponent, h } from 'vue'
 import { useModStore } from '../features/mod/stores/modStore'
 import { useAppStore } from './stores/appStore'
@@ -462,9 +464,16 @@ const currentBackupDisplayTitle = computed(() => {
 })
 
 const baseActionPending = ref('')
+const launching = computed(() => baseActionPending.value === 'launch' || appStore.runtimeSession?.state === 'launching')
+const launchLabel = computed(() => {
+  if (appStore.isGameRunning) return t('ui.app.actions.game_running', '游戏运行中')
+  if (appStore.runtimeSession?.workshop_pending) return t('ui.app.actions.wait_workshop', '等待 Steam 工坊更新…')
+  if (appStore.runtimeSession?.state === 'launching') return t('ui.app.actions.wait_game', '等待游戏进程…')
+  return launching.value ? t('ui.app.actions.launching', '启动中...') : t('ui.app.actions.launch_game', '启动游戏')
+})
 const baseActionBusy = computed(() => appStore.isLoading || appStore.isScanRunning || !!baseActionPending.value)
 const isBaseActionDisabled = (action) => {
-  if (baseActionPending.value) return true
+  if (baseActionPending.value || (action === 'launch' && (launching.value || appStore.isGameRunning))) return true
   if (action === 'scan' || action === 'force-scan') return appStore.isLoading || appStore.isScanRunning
   return baseActionBusy.value
 }

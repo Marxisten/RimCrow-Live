@@ -84,6 +84,7 @@
             :style="{ transform: `translateY(${virtualRow.start}px)`, height: `${virtualRow.size}px` }"
           >
             <MatrixItem class="timeline-trigger h-full" :mod="displayMods[virtualRow.index]" :storeType="storeType"
+              :subscription-view="sortBy === 'time_subscribed'"
               :lastPlayedTime="lastPlayedTime" :isSelected="localSelectedPathHashes.includes(displayMods[virtualRow.index]?.path_hash)"
               :lastRunTime="lastRunTime"
               @contextmenu="handleContextMenu" @click="$emit('open-timeline', displayMods[virtualRow.index])"
@@ -107,6 +108,7 @@ import { Motion } from 'motion-v'
 import { Activity, ArrowRightLeft, Cable, Copy, CornerUpRight, DownloadCloud, Flag, FlagOff, FolderInput, Lock, LockOpen, Download, Trash2, Wrench } from 'lucide-vue-next'
 import CommonSelect from '../../../shared/components/input/CommonSelect.vue'
 import MatrixItem from '../components/MatrixItem.vue'
+import { compareSubscriptions } from '../../mod/lib/subscriptionTime.js'
 import { useAppStore } from '../../../app/stores/appStore'
 import { useConfirmStore } from '../../../shared/components/modal/confirmStore'
 import { useContextMenuStore } from '../../../shared/components/context-menu/contextMenuStore'
@@ -153,7 +155,8 @@ const matrixFilterStateOptions = computed(() => getMatrixFilterStateOptions())
 const matrixSortOptions = computed(() => [
   { label: t('ui.workspace.matrix.sort.change', '按变动时间'), value: 'change' },
   { label: t('ui.workspace.matrix.sort.mtime', '按修改时间'), value: 'mtime' },
-  { label: t('ui.workspace.matrix.sort.ctime', '按创建时间'), value: 'ctime' },
+  { label: t('ui.mod_list.sort.by_subscription', '按订阅时间'), value: 'time_subscribed' },
+  { label: t('ui.workspace.matrix.sort.ctime', '按文件创建时间'), value: 'ctime' },
   { label: t('ui.workspace.matrix.sort.size', '按文件体积'), value: 'size' },
   { label: t('ui.workspace.matrix.sort.name', '按名称 A-Z'), value: 'name' },
 ])
@@ -278,6 +281,7 @@ const displayMods = computed(() => {
   list.sort((a, b) => {
     const left = a.mod
     const right = b.mod
+    if (sortBy.value === 'time_subscribed') return compareSubscriptions(left, right, !isSortDsc.value)
     if (sortBy.value === 'name') return (left.name || '').localeCompare(right.name || '')
     if (sortBy.value === 'size') return (right.file_size || 0) - (left.file_size || 0)
     if (sortBy.value === 'mtime') return (right.file_modify_time || 0) - (left.file_modify_time || 0)
@@ -288,7 +292,7 @@ const displayMods = computed(() => {
     return 0
   })
 
-  const sortedList = isSortDsc.value ? list : list.reverse()
+  const sortedList = isSortDsc.value || sortBy.value === 'time_subscribed' ? list : list.reverse()
   return sortedList.map(({ mod }) => mod)
 })
 // vSelection 只需要有序 ID 列表；单独缓存避免每次模板渲染都重新 map。

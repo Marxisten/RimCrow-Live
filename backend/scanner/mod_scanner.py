@@ -32,6 +32,7 @@ if __name__ == "__main__":
 from backend.database.dao import ModDAO, ModMaintenanceDAO
 from backend.scanner.parser_xml import ModXMLParser
 from backend.scanner.analyzer import ModAnalyzer
+from backend.utils.tools import is_copy_stage
 from backend.scanner.parser_dlc import DLCParser
 from backend.managers.mgr_files import FileManager, LinkSyncResult
 from backend.utils.profile_runtime import resolve_profile_runtime_capabilities
@@ -103,7 +104,7 @@ class ModScanner:
         return any(
             int(stats.get(key) or 0) > 0
             for key in (
-                'added', 'updated', 'removed',
+                'added', 'updated', 'removed', 'restored',
                 'external_enabled', 'strict_restored_disabled', 'strict_restore_failed',
                 'about_conflict_cleaned', 'shadow_path_cleaned',
             )
@@ -184,7 +185,7 @@ class ModScanner:
                     "scan",
                     status="running",
                     progress=1,
-                    message=tr("tasks.scan.preparing", "正在准备扫描..."),
+                    message=tr("tasks.scan.subscriptions", "正在核对工坊订阅…"),
                     metrics={'stage': scan_stage, 'current': 0, 'total': 0},
                 )
             workshop_status = SteamManager().workshop_merged_data()
@@ -207,29 +208,32 @@ class ModScanner:
 
             scan_stage = "prepare_cleanup"
             stage_started_at = time.perf_counter()
-            # atomic 会在异常时自动回滚，避免失效库存和 Shadow Path 只清理一部分。
-            with db.atomic():
-                # --- 5. 清理失效数据 ---
-                # 扫描缺失的 Mod (物理文件没了)
-                deletion_result = ModMaintenanceDAO.find_missing_mods(settings.config.delete_missing_mods_data, subscribed_workshop_ids)
-                missing_count = len(deletion_result.get('missing_mods') or [])
-                deleted_count = len(deletion_result.get('deleted_mods') or [])
-                stats['removed'] = missing_count + deleted_count if settings.config.delete_missing_mods_data else deleted_count
-                logger.info(
-                    "库存失效检测完成: missing=%s deleted=%s restored=%s delete_data=%s",
-                    missing_count,
-                    deleted_count,
-                    len(deletion_result.get('restored_mods') or []),
-                    settings.config.delete_missing_mods_data,
-                )
-                # 清理失效的 Shadow Paths
-                stats['shadow_path_cleaned'] = ModMaintenanceDAO.clean_invalid_shadow_paths()
+            def stage_progress(percent, message):
+                if emit_events:
+                    EventBus.emit_progress(task_id, "scan", status="running", progress=percent,
+                                           message=message, metrics={"stage": scan_stage, "current": 0, "total": 0})
+
+            # Filesystem reads must finish outside write transactions. Each cleanup
+            # commits its own short group of writes and can safely be run again.
+            stage_progress(2, tr("tasks.scan.check_metadata", "正在核对已安装模组…"))
+            deletion_result = ModMaintenanceDAO.find_missing_mods(settings.config.delete_missing_mods_data, subscribed_workshop_ids)
+            missing_count = len(deletion_result.get("missing_mods") or [])
+            deleted_count = len(deletion_result.get("deleted_mods") or [])
+            stats["removed"] = deletion_result.get("removed_count", missing_count + deleted_count)
+            stats["restored"] = len(deletion_result.get("restored_mods") or [])
+            logger.info("库存失效检测完成: missing=%s deleted=%s removed=%s restored=%s delete_data=%s",
+                        missing_count, deleted_count, stats["removed"], stats["restored"],
+                        settings.config.delete_missing_mods_data)
+            if self._stop_requested:
+                return self._handle_interruption(task_id, emit_events=emit_events)
+            stats["shadow_path_cleaned"] = ModMaintenanceDAO.clean_invalid_shadow_paths()
             # --- 0. 预检查与准备 ---
             # SteamCMD 下载目录与管理器自管目录当前共用同一份物理数据。
             # 扫描前先把 ACF 中“目录已不存在”的陈旧安装记录清掉，
             # 避免后续任何 SteamCMD 下载又被旧记录拖入 Missing game files 校验失败。
             scan_stage = "steamcmd_reconcile"
             stage_started_at = time.perf_counter()
+            stage_progress(4, tr("tasks.scan.check_steamcmd", "正在核对 SteamCMD 记录…"))
             SteamManager().reconcile_steamcmd_acf()
             size_check_path_set = {
                 normalize_path_for_storage(path)
@@ -241,7 +245,7 @@ class ModScanner:
                     task_id,
                     "scan",
                     status="running",
-                    progress=3,
+                    progress=6,
                     message=tr("tasks.scan.reading_game_info", "正在读取游戏基础信息..."),
                     metrics={'stage': 'load_snapshots', 'current': 0, 'total': 0},
                 )
@@ -256,7 +260,7 @@ class ModScanner:
                     task_id,
                     "scan",
                     status="running",
-                    progress=5,
+                    progress=8,
                     message=tr("tasks.scan.indexing_files", "正在索引文件..."),
                     metrics={'stage': 'indexing', 'current': 0, 'total': 0},
                 )
@@ -268,6 +272,8 @@ class ModScanner:
             stage_started_at = time.perf_counter()
             for base_path in valid_paths:
                 current_path = base_path
+                if is_copy_stage(os.path.basename(base_path)):
+                    continue
                 try:
                     is_data_dir = bool(official_data_root and same_path(base_path, official_data_root))
                     if resource_data_root and same_path(base_path, resource_data_root):
@@ -281,7 +287,8 @@ class ModScanner:
                         for entry in it:
                             if entry.is_dir():
                                 # 遇到链接生成目录直接跳过，防止无限递归和重复
-                                if entry.name.casefold().startswith(FileManager.LINK_PREFIX.casefold()): continue
+                                if is_copy_stage(entry.name) or entry.name.casefold().startswith(FileManager.LINK_PREFIX.casefold()):
+                                    continue
                                 mod_folders.append((normalize_path_for_storage(entry.path), is_data_dir))
                 except OSError as e:
                     logger.warning(f"无法访问路径 {base_path}: {e}")
@@ -308,7 +315,7 @@ class ModScanner:
                     return self._handle_interruption(task_id, emit_events=emit_events) # 直接结束任务，不进入写库阶段
                 # 进度报告
                 if (idx + 1) % report_interval == 0:
-                    percent = min(98, 5 + int(((idx + 1) / total_count) * 93))
+                    percent = min(98, 8 + int(((idx + 1) / total_count) * 90))
                     if emit_events:
                         EventBus.emit_progress(
                             task_id,

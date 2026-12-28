@@ -82,3 +82,65 @@ class InventoryMonitorTest(unittest.TestCase):
             self.monitor.poll()
         self.assertGreater(len(self.events), 0)
         self.assertLess(len(self.events), 5)
+
+    def test_staging_dirs_are_never_inventory_and_a_batch_flushes_once(self):
+        busy = [True]
+        monitor = InventoryMonitor(lambda: self.scope, self.events.append, "_Link_", busy=lambda: busy[0])
+        busy[0] = False
+        monitor.poll()
+        for suffix in ("tmp", "backup"):
+            self.install("123.__sync_" + suffix + "_" + "a" * 32)
+        monitor.poll()
+        monitor.poll()
+        self.assertEqual(self.events, [])
+        busy[0] = True
+        for i in range(20):
+            self.install(i)
+            monitor.poll()
+        self.assertEqual(self.events, [])
+        busy[0] = False
+        for _ in range(4):
+            monitor.poll()
+        self.assertEqual(self.events, ["default"])
+        self.install("my.__sync_tmp_notes")
+        monitor.poll()
+        monitor.poll()
+        self.assertEqual(self.events, ["default", "default"])
+
+    @unittest.skipUnless(__import__('os').name == "nt", "Windows notifications")
+    def test_invalid_watch_handle_does_not_prevent_recovery(self):
+        import win32file
+        monitor = InventoryMonitor(lambda: self.scope, self.events.append, "_Link_")
+        monitor._watches["offline"] = object()
+        with patch.object(win32file, "FindCloseChangeNotification",
+                          side_effect=win32file.error(6, "FindCloseChangeNotification", "invalid handle")):
+            monitor._close_watches()
+        self.assertFalse(monitor._watches)
+
+    @unittest.skipUnless(__import__('os').name == "nt", "Windows notifications")
+    def test_idle_watch_skips_tree_walk_and_observes_edits(self):
+        import win32event
+        monitor = InventoryMonitor(lambda: self.scope, self.events.append, "_Link_")
+        self.addCleanup(monitor.stop)
+        about = self.install(123)
+        with patch.object(monitor, "_snapshot", wraps=monitor._snapshot) as snapshots:
+            monitor.poll(automatic=True)
+            # Some volumes deliver the initial directory creation notification late.
+            # Simulate a quiet interval, then test real delivery for the edit below.
+            with patch.object(win32event, "WaitForSingleObject", return_value=win32event.WAIT_TIMEOUT):
+                monitor.poll(automatic=True)
+                monitor.acknowledge()
+            self.assertEqual(snapshots.call_count, 1)
+            about.write_text("<ModMetaData><name>Changed</name></ModMetaData>")
+            watch = monitor._watches[str(self.root)]
+            self.assertEqual(win32event.WaitForSingleObject(watch, 2000), win32event.WAIT_OBJECT_0)
+            monitor.poll(automatic=True)
+            monitor.poll(automatic=True)
+            self.assertEqual(self.events, ["default"])
+            with patch.object(win32event, "WaitForSingleObject", return_value=win32event.WAIT_TIMEOUT):
+                monitor.poll(automatic=True)
+            self.assertEqual(snapshots.call_count, 3)
+            monitor._next_safety_check = 0
+            monitor.poll(automatic=True)
+            self.assertEqual(snapshots.call_count, 4)
+            self.assertEqual(self.events, ["default"])

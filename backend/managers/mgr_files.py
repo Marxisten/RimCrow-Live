@@ -22,14 +22,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import webview # 引入 webview 库
 from webview.util import parse_file_type
 from backend.managers.mgr_game import GameManager
-from backend.managers.local_versions import LocalVersions
+from backend.managers.local_versions import LocalVersions, _long
 from backend.managers.mgr_network import build_retry_session, merge_headers
 from backend.paths.game_locations import normalize_steam_root, resolve_steam_executable_path, resolve_steamcmd_executable_path
 from backend.paths.rimworld_layout import normalize_rimworld_install_root
 from backend.i18n.messages import localized_key, localized_params, tr
 from backend.scanner.parser_xml import ModXMLParser
 from backend.profile import UserDataRoot
-from backend.settings import GALLERY_CACHE_DIR, MODS_DIR, THUMBNAIL_CACHE_DIR, settings
+from backend.settings import GALLERY_CACHE_DIR, MODS_DIR, THUMBNAIL_CACHE_DIR, is_full_link_deployment, settings
 from backend.utils.event_bus import EventBus
 from backend.utils.constants import RIMWORLD_STEAM_APP_ID_STR, RIMWORLD_WORKSHOP_CONTENT_PARTS
 from backend.utils.logger import logger
@@ -53,6 +53,8 @@ class LinkSyncResult:
     message: str = ""
     errors: list[str] = field(default_factory=list)
     rollback_errors: list[str] = field(default_factory=list)
+    issue: str = ""
+    link_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -1150,75 +1152,70 @@ class FileManager:
         remove_shortcut_variants(shortcut_path)
 
     @staticmethod
-    def localize_workshop_mods(query, local_root: str, folder_name_type: str = 'workshop_id', conflict_action: str = ''):
-        """
-        将工坊模组本地化或同步为本地共存模组，并推送实时进度
-        :param query: 包含工坊模组信息的查询结果
-        :param local_root: 本地模组存储根目录
-        :param folder_name_type: 文件夹命名类型，可选 'alias_name', 'name', 'package_id', 'workshop_id'
-        """
-        tasks = []
-        conflicts = []
-        task_id = uuid.uuid4().hex
-        normalized_conflict_action = str(conflict_action or '').strip().lower()
-        EventBus.resume()   # 恢复事件总线
-        existing = LocalVersions.index(local_root) if os.path.isdir(local_root) else {}
-        for mod_data in query:
-            display_name, safe_name = FileManager._resolve_localize_folder_name(mod_data, folder_name_type)
-            package_id = normalize_package_id(mod_data.get('package_id'))
-            target_path = os.path.join(local_root, safe_name)
-            legacy_path = os.path.join(local_root, f"_{safe_name}_")
-            target_package_id = FileManager._read_mod_package_id(target_path) if os.path.exists(target_path) else ""
-            legacy_package_id = FileManager._read_mod_package_id(legacy_path) if os.path.exists(legacy_path) else ""
+    def localization_busy():
+        with FileManager._localize_lock:
+            return bool(FileManager._localize_cancel_events)
 
-            if package_id and existing.get(package_id):
-                dst_path = str(existing[package_id])
-            elif target_package_id and target_package_id == package_id:
-                dst_path = target_path
-            elif not os.path.exists(target_path) and legacy_package_id == package_id:
-                dst_path = legacy_path
-            elif os.path.exists(target_path):
-                conflict = FileManager._build_localize_conflict(mod_data, display_name, safe_name, target_path, target_package_id)
-                if normalized_conflict_action == 'skip':
-                    continue
-                if normalized_conflict_action == 'save_as':
-                    dst_path = legacy_path
-                elif normalized_conflict_action == 'overwrite':
-                    dst_path = target_path
-                else:
-                    conflicts.append(conflict)
+    @staticmethod
+    def localize_workshop_mods(query, local_root: str, folder_name_type: str = 'workshop_id',
+                               conflict_action: str = '', *, pin_created=None, update_existing=False, skipped=0):
+        """Fill missing local slots, or explicitly refresh existing unlocked Steam twins."""
+        tasks, conflicts = [], []
+        seen, reserved = set(), set()
+        task_id = uuid.uuid4().hex
+        action = str(conflict_action or '').strip().lower()
+        root = Path(local_root).absolute()
+        existing = LocalVersions.index(root) if query and root.is_dir() else {}
+        for mod_data in query:
+            pid = normalize_package_id(mod_data.get('package_id'))
+            if not pid or pid in seen or mod_data.get('disabled') or mod_data.get('version_lock'):
+                skipped += 1
+                continue
+            seen.add(pid)
+            display_name, safe_name = FileManager._resolve_localize_folder_name(mod_data, folder_name_type)
+            if update_existing:
+                # An ambiguous package has a key with no unique path. Never
+                # guess a destination or create a missing slot during an update.
+                dst = existing.get(pid)
+                if (not dst or mod_data.get('store') != 'workshop'
+                        or not LocalVersions(dst, pid).can_update(mod_data['path'])):
+                    skipped += 1
                     continue
             else:
-                dst_path = target_path
-
-            # A different display name or folder naming preference must not split one package.
-            same_package = package_id and (existing.get(package_id) or
-                                           FileManager._read_mod_package_id(dst_path) == package_id)
-            if package_id and not os.path.exists(dst_path):
-                existing[package_id] = dst_path
-            tasks.append({
-                'version_package': package_id if same_package else '',
-                'src': mod_data['path'],
-                'dst': dst_path,
-                'label': display_name, # 用于进度显示
-                'is_sync': os.path.exists(dst_path),
-            })
+                if pid in existing or mod_data.get('is_coexistence'):
+                    skipped += 1
+                    continue
+                safe_name = safe_name.rstrip(' .')
+                if not safe_name or Path(safe_name).name != safe_name:
+                    skipped += 1
+                    continue
+                dst = root / safe_name
+                if dst in reserved or os.path.lexists(dst):
+                    old_id = FileManager._read_mod_package_id(str(dst))
+                    if old_id == pid or action in ('skip', 'overwrite'):
+                        skipped += 1
+                        continue
+                    if action != 'save_as':
+                        conflicts.append(FileManager._build_localize_conflict(
+                            mod_data, display_name, safe_name, str(dst), old_id))
+                        continue
+                    dst = root / f"_{safe_name}_"
+                    if dst in reserved or os.path.lexists(dst):
+                        skipped += 1
+                        continue
+                reserved.add(dst)
+            tasks.append(dict(version_package=pid if update_existing else '', package_id=pid,
+                              src=mod_data['path'], dst=str(dst), label=display_name,
+                              is_sync=update_existing, create_only=not update_existing))
         if conflicts:
-            return {
-                "requires_conflict_action": True,
-                "conflicts": conflicts,
-            }
-        if not tasks: return False
-        sync_count = sum(1 for task in tasks if task.get('is_sync'))
-        create_count = len(tasks) - sync_count
-        if sync_count and create_count:
-            action_title = "保存本地模组"
-        elif sync_count:
-            action_title = "保存本地版本"
-        else:
-            action_title = "本地化共存模组"
+            return {"requires_conflict_action": True, "conflicts": conflicts}
+        if not tasks:
+            return {"skipped_count": skipped, "success_count": 0}
+        action_title = "从 Steam 更新本地" if update_existing else "本地化共存模组"
         cancel_event = threading.Event()
         with FileManager._localize_lock:
+            if FileManager._localize_cancel_events:
+                raise RuntimeError("已有本地共存任务正在执行")
             FileManager._localize_cancel_events[task_id] = cancel_event
         EventBus.emit_progress(
             task_id,
@@ -1255,6 +1252,12 @@ class FileManager:
                 )
                 success_count = len(success)
                 error_count = len(errors)
+                if pin_created and success:
+                    completed = set(success)
+                    created = {task['package_id'] for task in tasks if task['dst'] in completed
+                               and not task['version_package'] and not task['is_sync']}
+                    if created:
+                        pin_created(created)
                 if cancel_event.is_set():
                     final_status = "cancelled"
                     final_message = f"{action_title}已取消"
@@ -1275,6 +1278,7 @@ class FileManager:
 
             success_count = len(success)
             error_count = len(errors)
+            skipped_count = skipped + sum(bool(task.get('unchanged')) for task in tasks)
             success_path_keys = {os.path.normcase(os.path.abspath(path)) for path in success}
             success_tasks = [
                 task for task in tasks
@@ -1305,6 +1309,7 @@ class FileManager:
                     "current": total,
                     "total": total,
                     "success_count": success_count,
+                    "skipped_count": skipped_count,
                     "error_count": error_count,
                     "errors": errors,
                     "title": action_title,
@@ -1320,6 +1325,7 @@ class FileManager:
                 'title': action_title,
                 'source_paths': source_paths,
                 'success_paths': success_paths,
+                'skipped_count': skipped_count,
                 'size_check_paths': size_check_paths,
             })
         threading.Thread(target=run_task, daemon=True).start()
@@ -1386,12 +1392,15 @@ class FileManager:
 
         for i, task in enumerate(tasks):
             if cancel_event and cancel_event.is_set():
-                raise InterruptedError("Localize task cancelled by user")
+                break
             src = task['src']
             dst = task['dst']
             label = task.get('label', os.path.basename(src))
             final_dst = dst
             tmp_dst = f"{dst}.__sync_tmp_{uuid.uuid4().hex}"
+            if task.get("create_only"):
+                tmp_dst = str(_long(tmp_dst))
+                src = str(_long(src))
             backup_dst = ""
 
             def cleanup_internal_path(path):
@@ -1409,8 +1418,14 @@ class FileManager:
                     raise ValueError("源目录和目标目录相同")
 
                 if task.get("version_package"):
-                    LocalVersions(final_dst, task["version_package"]).save(src, cancel_event)
-                    success_list.append(final_dst)
+                    if LocalVersions(final_dst, task["version_package"]).save(src, cancel_event, update_existing=True):
+                        success_list.append(final_dst)
+                    else:
+                        task["unchanged"] = True
+                    continue
+
+                if task.get("create_only") and os.path.lexists(final_dst):
+                    task["unchanged"] = True
                     continue
 
                 def copy_with_cancel(source_file, dest_file, *, follow_symlinks=True):
@@ -1423,6 +1438,18 @@ class FileManager:
                 if cancel_event and cancel_event.is_set():
                     raise InterruptedError("Localize task cancelled by user")
 
+                if task.get("create_only"):
+                    # Never move aside an existing directory on the add-only path,
+                    # even if the inventory changed while copytree was running.
+                    if os.path.lexists(final_dst):
+                        cleanup_internal_path(tmp_dst)
+                        task["unchanged"] = True
+                        continue
+                    if FileManager._read_mod_package_id(tmp_dst) != task["package_id"]:
+                        raise ValueError("工坊模组包名已变化")
+                    os.rename(tmp_dst, final_dst)
+                    success_list.append(final_dst)
+                    continue
                 if os.path.exists(final_dst):
                     backup_dst = f"{dst}.__sync_backup_{uuid.uuid4().hex}"
                     shutil.move(final_dst, backup_dst)
@@ -1445,6 +1472,8 @@ class FileManager:
                     cleanup_internal_path(tmp_dst)
                 except Exception as cleanup_error:
                     logger.debug(f"清理已取消本地化临时文件夹失败：{tmp_dst} - {cleanup_error}")
+                if cancel_event and cancel_event.is_set():
+                    break
                 raise
             except Exception as e:
                 for cleanup_path in (tmp_dst, backup_dst):
@@ -1536,6 +1565,9 @@ class FileManager:
         with cls.storage_lock, cls.link_lock(root):
             removed: list[tuple[str, str]] = []
             created: list[str] = []
+            staging = ""
+            staged: dict[str, str] = {}
+            issue = link_name = ""
             rollback_errors: list[str] = []
             try:
                 failure = cls._get_link_deployment_failure(root) if deploy_paths else None
@@ -1563,26 +1595,43 @@ class FileManager:
                         if not entry.name.casefold().startswith(cls.LINK_PREFIX.casefold()):
                             continue
                         if not cls.is_directory_link(entry.path):
+                            issue, link_name = "occupied", entry.name
                             raise OSError(f"发现同名普通文件或目录，已保留，请先调整名称：{entry.path}")
                         key = entry.name.casefold()
                         if key in existing:
                             raise ValueError(f"发现大小写冲突链接：{entry.path}")
                         existing[key] = (entry.path, os.path.abspath(os.path.join(root, os.readlink(entry.path))))
 
-                full = bool(settings.config.link_deployment_mode_full)
+                full = is_full_link_deployment(settings.config.link_deployment_mode_full)
                 keep = {key for key, (path, _) in existing.items()
                         if not full and key in targets and cls._is_link_correct(path, targets[key][0])}
+                # CreateJunction 可能先创建空目录，再因无权设置重解析点而失败。
+                # 在同卷独立目录中备齐并校验新链接，准备失败时不动任何旧链接。
+                for key, (source, destination) in targets.items():
+                    if key in keep:
+                        continue
+                    link_name = os.path.basename(destination)
+                    if not staging:
+                        staging = tempfile.mkdtemp(prefix=".rimcrow-links-", dir=root)
+                    staged[destination] = os.path.join(staging, link_name)
+                    cls._create_directory_link(source, staged[destination])
+
                 for key, (path, target) in existing.items():
                     if key not in keep:
+                        link_name = os.path.basename(path)
                         cls._remove_directory_link(path)
                         removed.append((path, target))
-                for key, (source, destination) in targets.items():
-                    if key not in keep:
-                        if os.path.lexists(destination):
-                            raise OSError(f"链接位置已被其它文件占用：{destination}")
-                        # 创建接口可能先落盘再报错，必须把该位置纳入失败清理。
-                        created.append(destination)
-                        cls._create_directory_link(source, destination)
+                for destination, pending in staged.items():
+                    link_name = os.path.basename(destination)
+                    if os.path.lexists(destination):
+                        issue = "occupied"
+                        raise OSError(f"链接位置已被其它文件占用：{destination}")
+                    os.rename(pending, destination)
+                    created.append(destination)
+                link_name = ""
+                if staging:
+                    os.rmdir(staging)
+                    staging = ""
 
                 with os.scandir(root) as entries:
                     actual = {entry.name.casefold(): entry.path for entry in entries
@@ -1594,6 +1643,25 @@ class FileManager:
                         raise OSError(f"链接指向校验失败：{actual[key]} -> {source}")
                 return LinkSyncResult(True, "deployed" if removed or created else "noop")
             except (OSError, ValueError) as exc:
+                if isinstance(exc, PermissionError) and link_name:
+                    issue = "access_denied"
+                if staging:
+                    # 仅清理本次私有目录中的链接或空占位。绝不递归删除，也不清理 Mods 下的普通目录。
+                    for pending in staged.values():
+                        try:
+                            if cls.is_directory_link(pending):
+                                cls._remove_directory_link(pending)
+                            elif os.path.lexists(pending):
+                                info = os.lstat(pending)
+                                if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                                    raise OSError("保留非普通目录")
+                                os.rmdir(pending)
+                        except OSError as cleanup_error:
+                            rollback_errors.append(f"暂存链接清理失败：{pending}：{cleanup_error}")
+                    try:
+                        os.rmdir(staging)
+                    except OSError as cleanup_error:
+                        rollback_errors.append(f"暂存目录已保留：{staging}：{cleanup_error}")
                 for path in reversed(created):
                     try:
                         if os.path.lexists(path):
@@ -1611,7 +1679,7 @@ class FileManager:
                 if rollback_errors:
                     message += "\n部分链接未能恢复，请勿启动游戏：\n" + "\n".join(rollback_errors)
                 logger.error("%s；恢复失败：%s", message, rollback_errors)
-                return LinkSyncResult(False, "failed", message, [str(exc)], rollback_errors)
+                return LinkSyncResult(False, "failed", message, [str(exc)], rollback_errors, issue=issue, link_name=link_name)
 
     # =========================================================
     #  5. SteamCMD 根目录重定向 (Root Redirect)

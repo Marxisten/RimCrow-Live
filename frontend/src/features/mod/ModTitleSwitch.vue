@@ -14,7 +14,7 @@
       @click="store.stopping = true">{{ store.progress }} {{ t('ui.titles.stop', '停止') }}</button>
     <button v-else-if="store.chinese && store.missing.length" type="button" data-title-fill
       :disabled="store.busy" @click="store.translate()" class="text-accent-primary whitespace-nowrap hover:underline"
-      v-tooltip="t('ui.titles.fill_hint', '只补译启用和停用列表中缺少中文名的标题')">
+      v-tooltip="t('ui.titles.fill_hint', '补译启用和停用列表中缺少中文名或原名已变化的标题')">
       {{ t('ui.titles.fill', '补译 {count}', { count: store.missing.length }) }}
     </button>
   </div>

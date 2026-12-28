@@ -191,3 +191,85 @@ def test_corrupt_platform_never_writes_an_empty_game_list(context, broken):
     with pytest.raises(Exception):
         manager.sync_to_game()
     assert game.read_bytes() == before
+
+
+def test_pin_only_newly_localized_online_instances_preserves_draft_metadata_and_game(context, monkeypatch):
+    from backend.api import API, ModDAO
+    from backend.managers import mgr_files
+    from backend.managers.mgr_files import FileManager
+    from types import SimpleNamespace
+
+    manager = PlatformLoadOrderManager(context)
+    manager.save_active_mods([*ORIGINAL, "p.new", "p.local", "p.failed", "p.other"])
+    manager.save_active_mods([CORE, "p.new", "p.local", "p.failed", "example.source_steam", "p.other"])
+    original_game = Path(context.mods_config_file).read_bytes()
+    before = ET.parse(manager.platform_path)
+    before_kept = manager._kept_inactive()
+    sources = Path(context.game_install_path) / "catalog"
+    rows = []
+    for index, name in enumerate(("p.new", "p.local", "p.failed", "p.inactive")):
+        src = sources / str(index)
+        if name != "p.failed":
+            (src / "About").mkdir(parents=True)
+            (src / "About/About.xml").write_text(f"<ModMetaData><packageId>{name}</packageId></ModMetaData>")
+        rows.append(dict(store="workshop", path=str(src), workshop_id=str(200 + index),
+                         path_hash=str(index), name=name, package_id=name))
+
+    api = API.__new__(API)
+    api.active_context = context
+    api.load_order_mgr = manager
+    visible = [rows[0], dict(rows[1], store="self", path_hash="prior-local"), *rows[2:]]
+    monkeypatch.setattr(ModDAO, "get_profile_mods", lambda ctx: visible)
+    monkeypatch.setattr(ModDAO, "get_localizable_assets", lambda *args: rows)
+    monkeypatch.setattr(mgr_files.threading, "Thread", lambda target, **kw: SimpleNamespace(start=target))
+    monkeypatch.setattr(mgr_files.EventBus, "resume", lambda: None)
+    monkeypatch.setattr(mgr_files.EventBus, "emit_progress", lambda *args, **kw: None)
+    events = []
+    monkeypatch.setattr(mgr_files.EventBus, "emit", lambda name, data: events.append((name, data)))
+    result = api.localize_workshop_mods([row["path_hash"] for row in rows])
+    assert result["status"] == "success"
+    assert events[-1][1]["success_count"] == 2
+    assert events[-1][1]["skipped_count"] == 1  # the self-library copy is already present
+    assert not FileManager.localization_busy()
+    expected = [CORE, "p.new_steam", "p.local", "p.failed", "example.source_steam", "p.other"]
+    assert PlatformLoadOrderManager(context).read_active_mods()["active_mods"] == expected
+    after = ET.parse(manager.platform_path)
+    for group in ("meta/modIds", "modList/ids"):
+        assert [li.text for li in after.findall(group + "/li")] == expected
+    for group in ("meta/modSteamIds", "meta/modNames", "modList/names"):
+        assert [li.text for li in before.findall(group + "/li")] == [li.text for li in after.findall(group + "/li")]
+    assert manager._kept_inactive() == before_kept
+    assert Path(context.mods_config_file).read_bytes() == original_game
+
+
+def test_pin_does_not_resurrect_removed_mod_or_reorder_changes(context):
+    manager = PlatformLoadOrderManager(context)
+    manager.save_active_mods([CORE, "p.removed", "p.chosen", "p.second"])
+    manager.save_active_mods([CORE, "p.second", "p.chosen"])
+    manager.pin_workshop_sources({"p.removed", "p.chosen"})
+    assert manager.read_active_mods()["active_mods"] == [CORE, "p.second", "p.chosen_steam"]
+    original = manager.platform_path.read_bytes()
+    assert manager.pin_workshop_sources({"p.chosen"}) == 0
+    assert manager.platform_path.read_bytes() == original
+
+
+def test_inventory_order_reuses_visible_rows_and_skips_import_enrichment(context, monkeypatch):
+    manager = PlatformLoadOrderManager(context)
+    ids = [CORE, "demo.pair_steam", "demo.stale_steam", "demo.missing_steam", "demo.local"]
+    manager.save_active_mods(ids)
+    before = manager.platform_path.read_bytes()
+    def unexpected(*args, **kwargs):
+        pytest.fail("normal platform reads should not build the import preview")
+    monkeypatch.setattr(manager, "_enrich_mod_entries", unexpected)
+    monkeypatch.setattr(manager, "_build_import_check", unexpected)
+    data = manager.read_inventory_order([
+        dict(package_id="demo.pair", coexist_workshop_variant={"store": "workshop"}),
+        dict(package_id="demo.stale", store="local"),
+    ])
+    assert data["active_mods"] == [CORE, "demo.pair_steam", "demo.stale", "demo.missing_steam", "demo.local"]
+    assert data["version_token"] == manager._build_version_token(str(manager.platform_path), data["active_mods"])
+    assert manager.platform_path.read_bytes() == before
+    manager.platform_path.write_bytes(b"<bad")
+    with pytest.raises(Exception):
+        manager.read_inventory_order([])
+    assert manager.platform_path.read_bytes() == b"<bad"

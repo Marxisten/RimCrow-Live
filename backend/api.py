@@ -134,6 +134,8 @@ from backend.scanner.mod_scanner import ModScanner
 from backend.scanner.inventory_monitor import InventoryMonitor
 from backend.managers.mod_trash import mod_trash
 from backend.managers.local_versions import LocalVersions
+from backend.managers import version_locks, workshop_subscriptions
+from backend.managers.version_jobs import jobs as version_jobs
 from backend.ai.mod_briefs import BriefLibrary, brief_task, model_request, workshop_id as brief_workshop_id
 from backend.ai.brief_links import SteamBriefLinks, extract_links
 from backend.managers.collection_order import collection_order_report
@@ -253,7 +255,10 @@ def log_api_call(func):
             for arg in args:
                 text = str(redact_sensitive_data(arg))
                 safe_args.append(text[:50] + "..." if len(text) > 50 else text)
-            EventBus.resume() # 在执行操作前恢复事件总线
+            # The retained silent page still reads progress and log data. Those
+            # requests must not flush tasks into the hidden inventory.
+            if not getattr(getattr(self, 'game_monitor', None), 'retained_idle', False):
+                EventBus.resume()
             # 执行原函数
             result = func(self, *args, **kwargs)
             duration = (time.time() - start_time) * 1000
@@ -378,7 +383,9 @@ class ApiResponse:
     def success(cls, data=None, message="", *, message_key: str = "", message_params: dict[str, Any] | None = None):
         # logger.debug(f"API Success: {message}, data={cls.serialize_data(data)}")
         public_message, key, params = cls._message_meta(message, message_key=message_key, message_params=message_params)
-        payload = asdict(cls(status="success", data=cls.serialize_data(data), message=public_message))
+        # serialize_data already walks and copies the response. Avoid a second full
+        # dataclass deepcopy of descriptions, rules and Workshop variants.
+        payload = {"status": "success", "data": cls.serialize_data(data), "message": public_message}
         return cls._attach_message_meta(payload, key, params)
 
     @classmethod
@@ -426,8 +433,13 @@ class ApiResponse:
 
     @classmethod
     def serialize_data(cls, obj):
-        if obj is None: return None
-        """递归将模型和日期转换为 JSON 可接受的类型"""
+        """递归将模型和日期转换为 JSON 可接受的类型。"""
+        if obj is None or type(obj) in (str, int, float, bool):
+            return obj
+        if type(obj) is dict:
+            return {str(k): cls.serialize_data(v) for k, v in obj.items()}
+        if type(obj) is list:
+            return [cls.serialize_data(item) for item in obj]
         # LocalizedText 是 str 子类，直接进入 dataclasses.asdict 会被 deepcopy 重建失败；API 数据只需要普通字符串。
         if isinstance(obj, str): return str(obj)
         # 1. 检查对象是否自带 to_dict 方法 (这会覆盖 dataclass 的默认行为)
@@ -474,6 +486,10 @@ class LaunchWarningAction(Enum):
 
 class LaunchPreparationError(RuntimeError):
     """启动前链接同步失败时中止后续启动。"""
+
+    def __init__(self, message: str, runtime_sync: dict | None = None):
+        super().__init__(message)
+        self.runtime_sync = runtime_sync
 
 
 def _attach_effective_rules_to_mod_instances(mods: list[dict[str, Any]], rule_mgr: Any) -> None:
@@ -550,9 +566,19 @@ def _attach_local_versions(mod):
         logger.warning("无法读取本地版本记录 %s", mod.get("package_id"), exc_info=True)
 
 
+def _attach_subscription_times(steam_mgr, *groups):
+    get_times = getattr(steam_mgr, "workshop_subscription_times", None)
+    if not callable(get_times):
+        return
+    try:
+        workshop_subscriptions.annotate((mod for group in groups for mod in group), get_times())
+    except Exception:
+        logger.warning("无法读取 Steam 订阅时间，保留原有列表", exc_info=True)
+
+
 def _attach_mod_titles(mods, disabled_mods):
     try:
-        ModTitleCache(DATA_DIR / "mod_titles.sqlite").attach([*mods, *disabled_mods])
+        ModTitleCache(DATA_DIR / "mod_titles.sqlite").attach([*mods, *disabled_mods], remember=True)
     except Exception:
         logger.warning("无法读取中文标题，保留各模组原名", exc_info=True)
 
@@ -569,8 +595,10 @@ def _attach_mod_library(mods, *, migrate=True):
     details = _brief_details(ids, only_cache=True)
     try:
         library.attach(assets, details, migrate=migrate)
+        return True
     except Exception:
         logger.warning("读取简介缓存失败，仍可查看原文", exc_info=True)
+        return False
 
 
 def _attach_language_pack_ownership_to_mod_instances(
@@ -761,6 +789,9 @@ class API:
             lambda profile_id: EventBus.emit("mod-inventory-changed", {"profile_id": profile_id}),
             FileManager.LINK_PREFIX,
             maintenance=mod_trash.purge_expired,
+            # Keep watcher notifications pending until wake, including a
+            # Workshop update that completed while the game was running.
+            busy=lambda: self.game_monitor.retained_idle or FileManager.localization_busy() or version_jobs.busy(),
         )
         self.download_mgr = DownloadManager()
         self.github_mgr = GithubManager()
@@ -1671,9 +1702,20 @@ class API:
         return ApiResponse.success()
     
     @log_api_call
-    def monitor_frontend_ready(self):
+    def monitor_silent_page(self, view: str):
+        """Return only our two embedded views, never an arbitrary path or URL."""
+        from backend.static_page import build_idle_home_html, build_idle_logs_html
+        if view not in ('home', 'logs') or not getattr(self.game_monitor, 'retained_idle', False):
+            return ApiResponse.error("静默模式未开启")
+        build = build_idle_logs_html if view == 'logs' else build_idle_home_html
+        return ApiResponse.success({"html": build()})
+
+    @log_api_call
+    def monitor_frontend_ready(self, retain_inventory: bool = False):
         """前端 Vue 挂载完毕后，主动调用此接口通知后端"""
         EventBus.resume()
+        if self.game_monitor:
+            self.game_monitor.retain_inventory = retain_inventory is True
         EventBus.mark_ready() # 激活 EventBus
         if getattr(self, "inventory_monitor", None):
             self.inventory_monitor.start()
@@ -1953,7 +1995,14 @@ class API:
             "multiplayer_compatibility_state": {},
         }
 
-    def _read_mod_list_core_payload(self, perf_scope: str = "get_mod_list_core") -> dict[str, Any]:
+    def _inventory_order(self, rows):
+        if not self.load_order_mgr:
+            return {"active_mods": [], "modify_time": 0}
+        if isinstance(self.load_order_mgr, LoadOrderManager):
+            return self.load_order_mgr.read_inventory_order(rows)
+        return self.load_order_mgr.read_active_mods()
+
+    def _read_mod_list_core_payload(self, perf_scope: str = "get_mod_list_core", *, defer_library=False) -> dict[str, Any]:
         """读取首屏列表核心数据；规则会影响主列表问题标记，必须随核心列表返回。"""
         perf_start_at = time.perf_counter()
         result = self._get_empty_mod_list_payload()
@@ -1967,7 +2016,7 @@ class API:
 
         current_assets_ids = [m["package_id"] for m in context_mods]
         all_groups = GroupDAO.get_groups_structured_by_mod_ids(current_assets_ids)
-        active_load_order = self.load_order_mgr.read_active_mods() if self.load_order_mgr else {"active_mods": [], "modify_time": 0}
+        active_load_order = self._inventory_order(context_mods)
         inactive_mods_order = self.active_context.inactive_mods_order if getattr(self.active_context, "inactive_mods_order", []) else []
         temp_mods_order = self.active_context.temp_mods_order if getattr(self.active_context, "temp_mods_order", []) else []
         _log_startup_perf(
@@ -1996,8 +2045,14 @@ class API:
             user_mod_rules=(rule_mgr.user_mod_rules if rule_mgr else {}),
         )
         _attach_language_pack_ownership_to_mod_instances(context_mods, language_pack_owner_map)
-        _attach_mod_library(context_mods)
+        if defer_library and context_mods:
+            result["library_pending"] = True
+        else:
+            _attach_mod_library(context_mods)
         _attach_mod_titles(context_mods, disabled_mods)
+        version_locks.annotate(self.load_order_mgr, context_mods, getattr(settings.config, "workshop_mods_path", ""),
+                               active_load_order.get("active_mods") or ())
+        _attach_subscription_times(getattr(self, "steam_mgr", None), context_mods, disabled_mods)
         _log_startup_perf(perf_scope, "rules_ready", perf_start_at, active=len(context_mods or []))
 
         result.update({
@@ -2065,7 +2120,7 @@ class API:
         multiplayer_check_enabled = bool(getattr(settings.config, "enable_multiplayer_compatibility_check", False))
         active_ids_for_compat = []
         if multiplayer_check_enabled:
-            active_load_order = self.load_order_mgr.read_active_mods() if self.load_order_mgr else {"active_mods": []}
+            active_load_order = self._inventory_order(context_mods)
             active_ids_for_compat = active_load_order.get("active_mods", []) if isinstance(active_load_order, dict) else []
             result["multiplayer_compatibility_state"] = self.multiplayer_compat_mgr.enrich_mods(
                 [*context_mods, *disabled_mods],
@@ -2121,12 +2176,33 @@ class API:
         return ApiResponse.success(payload)
 
     @log_api_call
-    def get_mod_list_core(self):
+    def get_mod_list_core(self, defer_library: bool = False):
         """启动和扫描完成后的列表核心数据，不包含可后台补齐的展示标记。"""
-        payload = self._read_mod_list_core_payload("get_mod_list_core")
+        payload = self._read_mod_list_core_payload("get_mod_list_core", defer_library=defer_library)
         if payload.get("context_healthy"):
             self._reset_upgrade_context()
         return ApiResponse.success(payload)
+
+    @log_api_call
+    def get_mod_list_library(self, profile_id: str):
+        """Return only the deferred local cache fields, indexed by physical copy."""
+        ctx = self.active_context
+        if not ctx or ctx.profile_id != profile_id or not ctx.is_healthy:
+            return ApiResponse.error("当前环境已切换", code="BRIEF.PROFILE")
+        rows = ModDAO.get_profile_mods(ctx)
+        if _attach_mod_library(rows) is False:
+            return ApiResponse.error("读取本地简介缓存失败", code="BRIEF.CACHE")
+        if ctx is not self.active_context:
+            return ApiResponse.error("当前环境已切换", code="BRIEF.PROFILE")
+        result = {}
+        for row in rows:
+            for asset in (row, row.get("coexist_workshop_variant")):
+                if asset and asset.get("path_hash"):
+                    result[asset["path_hash"]] = {
+                        k: v for k, v in asset.items()
+                        if k in ("ai_brief", "local_version_id", "local_versions") or k.startswith("brief_")
+                    }
+        return ApiResponse.success(result)
 
     @log_api_call
     def get_mod_list_enrichment(self):
@@ -2195,7 +2271,7 @@ class API:
         current_assets_ids = [m['package_id'] for m in context_mods]
         all_groups = GroupDAO.get_groups_structured_by_mod_ids(current_assets_ids)
         # 4. 获取当前激活的加载顺序
-        active_load_order = self.load_order_mgr.read_active_mods() if self.load_order_mgr else {'active_mods': [], 'modify_time': 0}
+        active_load_order = self._inventory_order(context_mods)
         inactive_mods_order = self.active_context.inactive_mods_order if getattr(self.active_context, 'inactive_mods_order', []) else []
         temp_mods_order = self.active_context.temp_mods_order if getattr(self.active_context, 'temp_mods_order', []) else []
         
@@ -2230,6 +2306,7 @@ class API:
         )
         _attach_mod_library(context_mods)
         _attach_mod_titles(context_mods, disabled_mods)
+        _attach_subscription_times(getattr(self, "steam_mgr", None), context_mods, disabled_mods)
         _log_startup_perf("get_initial_data", "rules_and_language_owner_ready", perf_start_at)
         _attach_language_pack_ownership_to_mod_instances(context_mods, language_pack_owner_map)
         for mod in context_mods:
@@ -3002,6 +3079,8 @@ class API:
         :param size_check_paths: 可选，只对指定 Mod 路径强制计算目录大小。
         """
         try:
+            if version_jobs.busy():
+                return ApiResponse.warning("版本切换中，完成后可重新扫描")
             paths_to_scan = []
             if specific_paths: paths_to_scan = specific_paths
             else:
@@ -3922,7 +4001,12 @@ class API:
                         tr("api.load_order.disk_changed", "磁盘加载顺序已被外部修改，请先处理冲突。"),
                         self._build_save_conflict_payload(disk_result, active_ids),
                     )
-                success = manager.save_active_mods(active_ids, is_dirty=is_dirty)
+                if version_jobs.busy():
+                    return ApiResponse.error("请等待版本切换完成再保存清单")
+                try:
+                    success = manager.save_active_mods(active_ids, is_dirty=is_dirty)
+                except version_locks.LockError as exc:
+                    return ApiResponse.error(str(exc))
                 if success:
                     latest = manager.read_active_mods()
                     payload = {
@@ -4260,10 +4344,31 @@ class API:
         finally:
             trial_lab.TRIAL.reset(handle)
 
+    def _existing_launch_response(self, *, check_pending=True):
+        """Recheck after waiting for locks or a long preparation before any second launch."""
+        monitor = getattr(self, "game_monitor", None)
+        if not isinstance(monitor, GameMonitor):
+            return None
+        session = monitor.get_runtime_session()
+        running = (getattr(monitor, "is_game_running", False) is True
+                   or session.state == "running" or monitor._detect_game_process() is True)
+        if not running and not (check_pending and session.state == "launching"):
+            return None
+        data = {"already_running": running, "already_launching": not running}
+        if session.state == ("running" if running else "launching"):
+            data["runtime_session"] = session.to_dict()
+        logger.info("跳过重复启动请求: running=%s, session=%s", running, session.state)
+        return ApiResponse.success(data=data)
+
     @log_api_call
     def game_launch(self, profile_id: str):
         """启动游戏"""
+        if version_jobs.busy() or FileManager.localization_busy():
+            return ApiResponse.error("正在处理本地模组，完成后再启动游戏")
         try:
+            existing = self._existing_launch_response()
+            if existing:
+                return existing
             if not profile_id: profile_id = self.profile_mgr.current_profile.id
             if not profile_id: return ApiResponse.error(tr("api.profile.id_missing", "未指定 Profile ID"))
             profile = self.profile_mgr.get_profile(profile_id)
@@ -4318,7 +4423,7 @@ class API:
 
             return ApiResponse.success( data={"runtime_session": session}, message=direct_launch_message )
         except LaunchPreparationError as e:
-            return self._build_launch_prepare_failure(profile_id, str(e))
+            return self._build_launch_prepare_failure(profile_id, str(e), e.runtime_sync)
         except Exception as e:
             logger.error("启动游戏失败: %s", e, exc_info=True)
             failed_session = self._get_runtime_session_manager().mark_launch_failed("launch_exception", str(tr("errors.game.launch_failed", "启动游戏失败。请检查游戏路径、启动参数和当前环境链接状态。")))
@@ -4411,6 +4516,9 @@ class API:
                 request = trial_lab.TRIAL.get()
                 if not target or not (target.sync_to_game(request) if request else target.sync_to_game()):
                     raise OSError("无法同步平台清单")
+            except version_locks.LockError as exc:
+                return {"ok": False, "mode": "version-lock", "message": str(exc),
+                        "runtime_sync": {"issue": "version_lock"}}
             except Exception as exc:
                 logger.error("启动前同步清单失败 profile=%s error=%s", normalized_id, exc)
                 return {"ok": False, "mode": "order-sync-failed",
@@ -4434,10 +4542,26 @@ class API:
                 logger.warning("本次启动未记录清单快照", exc_info=True)
         return {"ok": result.ok, "mode": mode, "message": result.message, "runtime_sync": result.to_dict()}
 
-    def _build_launch_prepare_failure(self, profile_id: str, message: str):
+    def _build_launch_prepare_failure(self, profile_id: str, message: str, runtime_sync: dict | None = None):
         """链接同步失败时终止启动，并让前端显示明确提示。"""
         raw_detail = str(message or "")
         public_message = tr("api.game.launch_prepare_failed", "启动前准备失败。请检查启用清单、配置目录权限和模组链接。")
+        sync = runtime_sync or {}
+        name = os.path.basename(str(sync.get("link_name") or ""))
+        if sync.get("issue") == "version_lock":
+            public_message = raw_detail
+        elif name and sync.get("issue") == "occupied":
+            public_message = tr(
+                "api.game.link_path_occupied",
+                "游戏 Mods 目录中的 {name} 已被普通文件或文件夹占用。已保留原内容，请核对并移走占位项后重新扫描。",
+                name=name,
+            )
+        elif name and sync.get("issue") == "access_denied":
+            public_message = tr(
+                "api.game.link_access_denied",
+                "系统拒绝更新模组链接 {name}。请检查游戏 Mods 目录的权限和安全软件的拦截记录，再重新扫描。",
+                name=name,
+            )
         logger.error("启动前链接同步失败: profile_id=%s detail=%s", profile_id, raw_detail)
         failed_session = self._get_runtime_session_manager().mark_launch_failed("launch_prepare_failed", str(public_message))
         return ApiResponse.warning(
@@ -4447,16 +4571,25 @@ class API:
                 "profile_id": profile_id,
                 "runtime_session": failed_session,
                 "failure_reason": "launch_prepare_failed",
+                "version_lock": sync.get("issue") == "version_lock",
             },
         )
 
     def _launch_steam_managed_profile(self, profile_id: str, extra_args: list[str], runtime_session_mgr, launch_method: str | None = None):
         """同步目标环境链接后，按指定方式提交 Steam 官方安装启动请求。"""
         with FileManager.storage_lock, self._runtime_context_lock:
+            existing = self._existing_launch_response()
+            if existing:
+                return existing
             prepare_result = self._prepare_profile_launch(profile_id, include_workshop=False)
             if not prepare_result.get("ok"):
-                return self._build_launch_prepare_failure(profile_id, str(prepare_result.get("message") or ""))
+                return self._build_launch_prepare_failure(
+                    profile_id, str(prepare_result.get("message") or ""), prepare_result.get("runtime_sync")
+                )
 
+            existing = self._existing_launch_response()
+            if existing:
+                return existing
             args = list(extra_args or [])
             method = str(launch_method or "").strip().lower()
             if method not in {"steam_client", "steam_url"}:
@@ -4548,10 +4681,16 @@ class API:
         这样可以避免多个启动分支重复维护同一段流程。
         """
         with FileManager.storage_lock, self._runtime_context_lock:
+            if self._existing_launch_response(check_pending=False):
+                return
             prepare_result = self._prepare_profile_launch(profile_id, include_workshop=include_workshop)
             if not prepare_result.get("ok"):
-                raise LaunchPreparationError(str(prepare_result.get("message") or tr("api.game.launch_prepare_sync_failed", "启动前同步失败")))
-            self.game_mgr.launch_game(game_install_path=game_install_path, custom_args=extra_args or [])
+                raise LaunchPreparationError(
+                    str(prepare_result.get("message") or tr("api.game.launch_prepare_sync_failed", "启动前同步失败")),
+                    prepare_result.get("runtime_sync"),
+                )
+            if not self._existing_launch_response(check_pending=False):
+                self.game_mgr.launch_game(game_install_path=game_install_path, custom_args=extra_args or [])
 
     def _build_direct_launch_confirmation(
         self,
@@ -4688,7 +4827,12 @@ class API:
                 return ApiResponse.error(tr("api.game.invalid_launch_warning_action", "无效的启动确认动作"))
             if normalized_action == LaunchWarningAction.CANCEL.value:
                 return ApiResponse.warning(tr("api.game.launch_cancelled", "已取消启动"))
+            if version_jobs.busy() or FileManager.localization_busy():
+                return ApiResponse.error("正在处理本地模组，完成后再启动游戏")
 
+            existing = self._existing_launch_response()
+            if existing:
+                return existing
             profile = self.profile_mgr.get_profile(profile_id)
             extra_args = self.profile_mgr.get_launch_args(profile_id, include_executable=False)
             runtime_caps = self._resolve_profile_runtime_caps_from_profile(profile)
@@ -4751,7 +4895,7 @@ class API:
             )
             return ApiResponse.success( data={"runtime_session": session}, message=launch_message )
         except LaunchPreparationError as e:
-            return self._build_launch_prepare_failure(profile_id, str(e))
+            return self._build_launch_prepare_failure(profile_id, str(e), e.runtime_sync)
         except Exception as e:
             logger.error("处理启动确认失败: %s", e, exc_info=True)
             failed_session = self._get_runtime_session_manager().mark_launch_failed("launch_warning_resolve_failed", str(tr("errors.game.launch_warning_resolve_failed", "处理启动确认失败。请重新尝试启动，或刷新当前环境状态后再试。")))
@@ -5083,13 +5227,13 @@ class API:
         from backend.settings import CONFIG_PATH
         import hashlib
         program = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve()
-        result = dict(version="Live36", program=str(program), verified="", rollback="",
+        result = dict(version="Live40", program=str(program), verified="", rollback="",
                       settings_size=CONFIG_PATH.stat().st_size if CONFIG_PATH.is_file() else 0)
         try:
             if getattr(sys, 'frozen', False):
                 import json
-                manifest = json.loads(program.with_name('RimCrow-Live36.check.json').read_text('utf-8-sig'))
-                for file, field in [(program, 'verified'), (program.with_name("RimCrow-Live35.exe"), 'rollback')]:
+                manifest = json.loads(program.with_name('RimCrow-Live40.check.json').read_text('utf-8-sig'))
+                for file, field in [(program, 'verified'), (program.with_name("RimCrow-Live39.exe"), 'rollback')]:
                     if not file.is_file() or file.is_symlink():
                         continue
                     with file.open('rb') as stream:
@@ -5604,8 +5748,82 @@ class API:
                 continue
         return ApiResponse.success(found)
 
+    def _version_context(self, profile_id, write=False):
+        ctx = self.active_context
+        if not ctx or ctx.profile_id != profile_id or not self.load_order_mgr or not ctx.is_healthy:
+            raise version_locks.LockError("环境已切换或路径不可用，请重新打开版本锁定")
+        if write and (self._get_runtime_session_data().get("state") in ("launching", "running")
+                      or getattr(self.game_monitor, "is_game_running", False)
+                      or not self.scanner or self.scanner.is_scanning or FileManager.localization_busy()):
+            raise version_locks.LockError("游戏运行、扫描或复制期间不能切换版本")
+        return ctx
+
+    @log_api_call
+    def mod_version_history(self, profile_id: str, package_id: str):
+        try:
+            context = self._version_context(profile_id)
+            rows = version_locks.version_history(self.load_order_mgr, package_id, ModDAO.get_profile_mods(context))
+            return ApiResponse.success(rows)
+        except version_locks.LockError as exc:
+            return ApiResponse.error(str(exc))
+        except (ValueError, OSError):
+            return ApiResponse.error("读取历史版本失败，请检查模组目录")
+
+    @log_api_call
+    def mod_version_preview(self, profile_id: str, active_ids: list, package_ids: list, action: str, target: str = ""):
+        try:
+            ctx = self._version_context(profile_id, action != "check")
+            manager, scanner = self.load_order_mgr, self.scanner
+            workshop = getattr(settings.config, "workshop_mods_path", "")
+
+            def guard():
+                if self._version_context(profile_id, action != "check") is not ctx or manager is not self.load_order_mgr or (
+                        scanner is not self.scanner or getattr(settings.config, "workshop_mods_path", "") != workshop):
+                    raise version_locks.LockError("当前环境已切换，请重新检查")
+
+            def refresh(paths):
+                updates = []
+                for path in paths:
+                    mod = scanner._process_single_mod(str(path), False, {}, None, forced_update=True)
+                    if not mod or mod.get("package_id") not in package_ids or mod.get("store") != "local":
+                        raise version_locks.LockError("无法读取切换后的本地模组，已停止应用")
+                    updates.append(mod)
+                ModDAO.batch_upsert_mods(updates)
+
+            def factory(cancel, progress):
+                guard()
+                with db.connection_context():
+                    mods = ModDAO.get_profile_mods(ctx)
+                return version_locks.VersionPlan(manager, workshop, mods, action, package_ids, active_ids,
+                                                 target=target, cancel=cancel, progress=progress, guard=guard, refresh=refresh)
+
+            token = version_jobs.start(factory, len(package_ids))
+            return ApiResponse.success({"token": token})
+        except version_locks.LockError as exc:
+            return ApiResponse.error(str(exc))
+
+    @log_api_call
+    def mod_version_apply(self, token: str, package_ids: list):
+        def commit(plan, keys):
+            with FileManager.storage_lock, self._runtime_context_lock, db.connection_context():
+                return plan.apply(keys, commit_scope=db.atomic)
+        try:
+            version_jobs.apply(token, package_ids, commit)
+            return ApiResponse.success()
+        except version_locks.LockError as exc:
+            return ApiResponse.error(str(exc))
+
+    @log_api_call
+    def mod_version_status(self, token: str, cancel: bool = False):
+        try:
+            return ApiResponse.success(version_jobs.status(token, cancel))
+        except version_locks.LockError as exc:
+            return ApiResponse.error(str(exc))
+
     @log_api_call
     def mod_select_local_version(self, path_hash: str, identity: str, active_ids: list):
+        if version_jobs.busy() or FileManager.localization_busy():
+            return ApiResponse.error("请等待本地模组处理完成")
         def locked():
             return (self._get_runtime_session_data().get("state") in ("launching", "running")
                     or getattr(self.game_monitor, "is_game_running", False) is True
@@ -5639,7 +5857,8 @@ class API:
         return ApiResponse.success()
 
     @log_api_call
-    def localize_workshop_mods(self, path_hashes: List[str], store: str = 'workshop', conflict_action: str = ''):
+    def localize_workshop_mods(self, path_hashes: List[str], store: str = 'workshop', conflict_action: str = '',
+                               update_existing: bool = False):
         """
         将指定副本本地化或同步为本地共存模组，并推送实时进度。
         这里使用 path_hash 精确定位副本，避免共存场景下 workshop_id/package_id 指向不唯一。
@@ -5648,15 +5867,40 @@ class API:
         local_root = self.active_context.local_mods_path if self.active_context else ""
         if not local_root: return ApiResponse.error(tr("api.workspace.local_mods_path_missing", "未指定本地模组路径"))
 
-        normalized_hashes = [str(item or "").strip() for item in path_hashes if str(item or "").strip()]
+        store = str(store).strip().lower()
+        if store not in ('workshop', 'self') or type(update_existing) is not bool or (update_existing and store != 'workshop'):
+            return ApiResponse.error("无效的本地共存操作")
+        if version_jobs.busy() or FileManager.localization_busy():
+            return ApiResponse.error("请等待版本切换或共存任务完成")
+        if update_existing and (getattr(getattr(self, 'game_monitor', None), 'is_game_running', False)
+                                or self._get_runtime_session_data().get('state') in ('launching', 'running')):
+            return ApiResponse.error("游戏运行期间不能替换本地版本")
+        normalized_hashes = list(dict.fromkeys(str(item or "").strip() for item in path_hashes if str(item or "").strip()))
         if not normalized_hashes:
             return ApiResponse.warning(tr("api.workspace.no_localizable_mods", "没有可同步的 {store} 模组", store=store))
 
-        # 使用 path_hash 锁定当前副本，并在 DAO 内按当前 Profile 路径范围二次约束。
-        query = ModDAO.get_localizable_assets(self.active_context, normalized_hashes, store)
         try:
-            res = file_mgr.localize_workshop_mods(query, local_root, cfg.coexist_mod_folder_name_type, conflict_action)
-            if not res: return ApiResponse.warning(tr("api.workspace.no_localizable_mods", "没有可同步的 {store} 模组", store=store))
+            order = self.load_order_mgr
+            locked = version_locks.read_locks(order)
+            query = [row for row in ModDAO.get_localizable_assets(self.active_context, normalized_hashes, store)
+                     if normalize_package_id(row.get("package_id")) not in locked]
+            pin_created = None
+            if query and store == 'workshop' and not update_existing:
+                # A selected Steam view may be a projection of a local or linked
+                # installation. Keep only the actual online-only winners.
+                visible = ModDAO.get_profile_mods(self.active_context)
+                online = {row.get("path_hash") for row in visible if row.get("store") == "workshop"
+                          and not row.get("is_coexistence") and not row.get("has_package_conflict")}
+                query = [row for row in query if row["path_hash"] in online]
+                candidates = order.workshop_pin_candidates(visible, {row["path_hash"] for row in query})
+                if candidates:
+                    def pin_created(created):
+                        return order.pin_workshop_sources(candidates.intersection(created))
+            res = file_mgr.localize_workshop_mods(query, local_root, cfg.coexist_mod_folder_name_type,
+                                                  conflict_action, pin_created=pin_created, update_existing=update_existing,
+                                                  skipped=max(0, len(normalized_hashes) - len(query)))
+            if isinstance(res, dict) and "skipped_count" in res:
+                return ApiResponse.success(res, message="没有需要处理的本地副本")
             if isinstance(res, dict) and res.get("requires_conflict_action"):
                 return ApiResponse.success(res, message=tr("api.workspace.localize_conflict_found", "有同名目录需要确认"))
         except Exception as e:
@@ -8637,6 +8881,8 @@ class API:
             }
         for wid in ghost_ws_ids:
             matrix['workshop'].append(create_ghost(wid, 'workshop', ws_map.get(wid)))
+
+        _attach_subscription_times(self.steam_mgr, matrix['workshop'], matrix['self'], matrix['local'])
             
         res = {
             "workshop": matrix['workshop'],

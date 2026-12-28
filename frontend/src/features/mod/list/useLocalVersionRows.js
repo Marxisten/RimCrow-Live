@@ -22,10 +22,9 @@ export function useLocalVersionRows({ props, appStore, modStore, internalListPro
       slots.set(mod.path_hash, index)
       return decorate(row, mod, false)
     })
-    // Keep a dimmed, non-selectable group at its last position while the live copy is active.
-    for (const token of modStore.activeIds) {
-      if (isSteamPackageToken(token)) continue
-      const pid = stripPackageTokenSuffix(token)
+    // Only an explicit request for copies may bring back active local history groups.
+    if (!modStore.showInactiveCopies) return result
+    for (const pid of modStore.inactiveCopies.archives) {
       const mod = modStore.allModsMap.get(pid)
       if (!mod?.local_versions?.length || mod.isMissing || mod.disabled) continue
       if (isFiltered.value && !expanded.value.has(mod.path_hash)) continue

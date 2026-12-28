@@ -64,10 +64,15 @@ def _assets(rows):
             pid = canonical(row.get("canonical_package_id") or row.get("package_id"))
             if (not pid or pid in ("ludeon.rimworld", "rimcrow.companion") or pid.startswith("ludeon.rimworld.")
                     or row.get("source") in ("core", "dlc") or row.get("state", "present") != "present"
-                    or not os.path.isdir(row.get("path") or "")):
+                    or not row.get("path")):
                 continue
             result[row["path_hash"]] = dict(row, pid=pid)
-    return result
+    def present(key):
+        return os.path.isdir(result[key]["path"])
+    if len(result) >= 256:
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="zh-folders") as pool:
+            return {k: result[k] for k, ok in zip(result, pool.map(present, result)) if ok}
+    return {k: row for k, row in result.items() if present(k)}
 
 
 def _is_pack(row, terms):
@@ -139,7 +144,7 @@ def _candidates(pack, keys, by_pid, by_name, by_key, base_keys, user_rules):
 
 def _assemble(profile, rows, terms, user_rules):
     assets, links, lookup = {}, [], {}
-    by_name, by_pid, by_key = defaultdict(set), defaultdict(set), defaultdict(set)
+    by_name, by_pid = defaultdict(set), defaultdict(set)
     base_keys, packs, stamps = {}, {}, {}
     conditions = set()
     for key, row in rows.items():
@@ -159,10 +164,17 @@ def _assemble(profile, rows, terms, user_rules):
         by_pid[row["pid"]].add(key)
         for name in _names(row.get("name") or ""):
             by_name[name].add(key)
-        for term in base_keys[key]:
-            by_key[term].add(key)
 
-    covered = defaultdict(lambda: defaultdict(list))
+    # Only terms used by a pack can be candidates. More than four owners
+    # disqualifies a term, so there is no need to retain every owner of it.
+    by_key = dict.fromkeys((term for keys in packs.values() for term in keys), ())
+    for owner, keys in base_keys.items():
+        for term in keys:
+            owners = by_key.get(term)
+            if owners is not None and len(owners) <= 4:
+                by_key[term] = owners + (owner,)
+
+    covered = defaultdict(dict)
     for pack, keys in packs.items():
         row = rows[pack]
         for base, source, reasons, shared in _candidates(row, keys, by_pid, by_name, by_key, base_keys, user_rules):
@@ -173,17 +185,39 @@ def _assemble(profile, rows, terms, user_rules):
             links.append(link)
             if source != "manual":
                 lookup[pair] = (link, rows[base], row, sorted(shared)[:4])
+            matches = covered[base]
             for term in shared:
-                covered[base][term].append(pack)
+                matches[term] = matches.get(term, ()) + (pack,)
     # Group by covering packs to keep bridge traffic independent of the number of XML strings.
     for base, keys in base_keys.items():
         groups = defaultdict(list)
-        for key in sorted(keys.difference(terms[base]["native"])):
-            groups[tuple(sorted(covered[base].get(key, ())))].append(key)
+        matches = covered.get(base, {})
+        for key in keys.difference(terms[base]["native"]):
+            groups[matches.get(key, ())].append(key)
+        # Sort pack IDs once per group, rather than once for every XML string.
         assets[base]["groups"] = [
-            {"packs": list(ids), "count": len(values), "examples": values[:4]}
-            for ids, values in sorted(groups.items())]
+            {"packs": sorted(ids), "count": len(values), "examples": sorted(values)[:4]}
+            for ids, values in sorted(groups.items(), key=lambda pair: sorted(pair[0]))]
     return {"assets": assets, "links": links, "conditions": sorted(conditions)}, lookup
+
+
+def _inventory_signature(profile, rows, version, user_rules):
+    # Include every input used by the per-asset reader and ownership matcher.
+    digest = hashlib.sha256()
+    digest.update(json.dumps([profile, version, user_rules], default=str, ensure_ascii=False).encode())
+    fields = ("is_language_pack", "mod_type", "user_mod_type", "supported_languages",
+              "language_pack_owner_result", "dependencies_mods", "load_after_mods", "rules")
+    for key, row in rows.items():
+        digest.update(json.dumps([key, _identity(row, {"stamp": ""}), _revision(row, version, (), ()),
+                                  *(row.get(field) for field in fields)], default=str, ensure_ascii=False).encode())
+    return digest.digest()
+
+
+def _condition_signature(conditions, active):
+    relevant = set(conditions) & active
+    if "ludeon.rimworld.*" in conditions:
+        relevant.update(k for k in active if k.startswith("ludeon.rimworld."))
+    return relevant
 
 
 class LocalizationIndex:
@@ -194,6 +228,7 @@ class LocalizationIndex:
         self._scan = threading.Lock()
         self._lock = threading.Lock()
         self._profile = None
+        self._assembled = None
         self._lookup = {}
         self._links_by_owner = {}
         self._in_flight = set()
@@ -213,6 +248,12 @@ class LocalizationIndex:
             active = {canonical(pid) for pid in active_ids}
             match = re.search(r"(\d+)\.(\d+)", str(game_version))
             version = tuple(map(int, match.groups())) if match else None
+            signature = _inventory_signature(profile, rows, version, user_rules)
+            if not deep and self._assembled:
+                previous, relevant, result = self._assembled
+                if previous == signature and relevant == _condition_signature(result["conditions"], active):
+                    return result
+            self._assembled = None
             with closing(self._db()) as db:
                 cache = {key: json.loads(raw) for key, raw in db.execute("SELECT asset,data FROM terms") if key in rows}
 
@@ -241,6 +282,7 @@ class LocalizationIndex:
                 self._links_by_owner = {k: {} for k, row in snapshot["assets"].items() if not row["pack"]}
                 for link in snapshot["links"]:
                     self._links_by_owner[link["owner"]][link["pack"]] = link
+                self._assembled = signature, _condition_signature(snapshot["conditions"], active), snapshot
             return snapshot
 
     def missing_keys(self, profile, owner, enabled):

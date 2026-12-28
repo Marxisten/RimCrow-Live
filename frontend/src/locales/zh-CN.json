@@ -753,6 +753,8 @@
       "launch_prepare_scan_failed": "启动前扫描未完成，已停止启动游戏。",
       "launch_prepare_sync_failed": "启动前同步失败",
       "launch_prepare_unhealthy_context": "目标环境路径不可用，请先完成路径设置。",
+      "link_access_denied": "系统拒绝更新模组链接 {name}。请检查游戏 Mods 目录的权限和安全软件的拦截记录，再重新扫描。",
+      "link_path_occupied": "游戏 Mods 目录中的 {name} 已被普通文件或文件夹占用。已保留原内容，请核对并移走占位项后重新扫描。",
       "steam_launch_failed": "无法提交 Steam 启动请求。",
       "steam_running_workshop_conflict": "检测到 Steam 已在运行，需要先确认工坊链接冲突后再继续启动。",
       "steam_still_running": "Steam 仍在运行，继续等待其退出。",
@@ -1452,6 +1454,17 @@
       "workshop_search": "工坊检索"
     }
   },
+  "coexistAction": {
+    "confirm_update": "备份并更新",
+    "create": "本地化共存（仅补缺）",
+    "create_notice": "新增 {count} 个本地副本，跳过 {skipped} 项。\n仅复制没有本地副本的模组。已有副本、版本锁定、启用来源和顺序保持不变。",
+    "game_changed": "游戏清单已变化，平台顺序已保留。可在清单对比中查看差异。",
+    "no_change": "核对磁盘后无需复制，已跳过 {count} 项。",
+    "no_missing": "没有需要补齐的本地副本。已有共存副本和版本锁定项均会跳过。",
+    "no_update": "没有需要更新的本地副本。已跳过同版本、已锁定或无法匹配的项。",
+    "update": "从 Steam 更新本地",
+    "update_notice": "待更新 {count} 项，跳过 {skipped} 项。\n同版本和已锁定项不变。版本不同或缺失时，先备份旧副本，再用 Steam 文件替换整个本地目录。"
+  },
   "collection_plan": {
     "added": "新增",
     "applied": "已更新工作清单，返回主界面可撤销或保存清单。",
@@ -1586,7 +1599,7 @@
         "title": "创建选中 Mod 联锁"
       },
       "localize_selected_workshop": {
-        "description": "复制选中的工坊 Mod 到本地目录；已有本地版本时会按现有流程处理。",
+        "description": "只给缺少本地副本的工坊 Mod 创建共存副本，跳过已有和锁定项。",
         "title": "本地化选中工坊 Mod"
       },
       "move_selected_to_bottom": {
@@ -1719,7 +1732,6 @@
       "open_mod_folder": "打开模组目录",
       "open_path": "打开路径",
       "open_workshop": "打开工坊",
-      "overwrite": "覆盖",
       "refresh": "刷新",
       "remove": "移除",
       "rename": "重命名",
@@ -1735,7 +1747,6 @@
       "skip": "跳过",
       "sort": "排序",
       "start_localize": "开始本地化",
-      "start_processing": "开始处理",
       "update": "更新",
       "visit_page": "访问页面"
     },
@@ -2190,9 +2201,7 @@
       },
       "loser_label": "其余",
       "menu": {
-        "localize_coexistence": "本地化共存",
         "open_folder": "打开目录",
-        "sync_local_coexistence": "保存本地版本",
         "unsubscribe_delete": "退订并删除"
       },
       "recommended_order": "推荐方案会优先保留实际更容易生效的副本：本地 > 管理器 > 工坊。",
@@ -2486,13 +2495,7 @@
         "conflict_item": "目录 {folder} 已存在：当前 {current}，目标 {target}",
         "conflict_message": "以下目标目录已经被其它 Mod 使用。请选择这些冲突项的处理方式，未冲突的 Mod 会正常处理。",
         "conflict_more": "还有 {count} 个同名目录需要按相同方式处理。",
-        "conflict_title": "同名目录需要确认",
-        "create_message": "确定要将选中的 {total} 个{store}模组本地化为共存模组吗？\n本地化后会独立占用磁盘空间，后续{store}更新不会自动改动这些本地副本。",
-        "create_title": "本地化共存模组",
-        "sync_and_create_message": "共 {total} 个{store}模组。新增 {createCount} 个，更新 {existingCount} 个。同包名且版本号相同的不同文件将分别保留，版本号不同或缺失时会覆盖原件。",
-        "sync_and_create_title": "保存本地模组",
-        "sync_message": "已有 {total} 个{store}模组的本地副本。\n同包名且版本号相同的不同文件将分别保留。版本号不同或缺失时会覆盖原件，相同内容跳过。",
-        "sync_title": "保存本地版本"
+        "conflict_title": "同名目录需要确认"
       },
       "reset_active_list": {
         "confirm": "清空并重置",
@@ -4792,7 +4795,6 @@
         "initialize_failed": "初始化失败。可能是配置、数据库或运行环境暂时不可用。",
         "refresh_data_failed": "刷新数据失败。可能是扫描器、数据库或当前环境暂时不可用，请稍后重试。",
         "refresh_mod_enrichment_failed": "补充列表标记失败。部分问题提示、替代版本或联机兼容状态可能暂时不显示。",
-        "resume_failed": "恢复界面失败。请刷新界面或重启软件后重试。",
         "sync_mod_core_data_failed": "同步模组核心数据失败。可能是数据库、扫描结果或运行环境暂时不可用。",
         "sync_mod_data_failed": "同步模组数据失败。可能是数据库、扫描结果或运行环境暂时不可用。"
       },
@@ -4840,10 +4842,10 @@
         },
         "steam_url_no_args_current": "\n刚才的 Steam URL 启动未使用本次启动参数。",
         "steam_url_no_args_retry": "\n改用 Steam URL 启动时不会使用本次启动参数。",
-        "timeout_message": "未在限定时间内检测到游戏进程。"
+        "steam_wait_tip": "已向 Steam 提交启动请求，尚未检测到游戏进程。请先检查 Steam 下载或确认窗口。取消后仍会自动检测游戏。",
+        "steam_wait_title": "仍在等待 RimWorld"
       },
       "history": {
-        "refresh_after_game_exit": "游戏退出后刷新磁盘状态",
         "refresh_disk_state": "刷新磁盘状态",
         "startup_load_core_data": "启动加载核心数据",
         "sync_after_database_cleanup": "无效数据清理后同步模组数据",
@@ -4897,9 +4899,6 @@
       "steamcmd_workshop_repair": {
         "complete": "补救下载已完成",
         "failed": "补救下载失败。请检查 SteamCMD、工坊目录、Steam 工坊记录文件权限和磁盘空间，并确认 Steam 已完全退出。"
-      },
-      "suspend": {
-        "cleared_scan_tasks": "已清理挂起前遗留的扫描任务，请按需重新刷新。"
       },
       "update": {
         "download_failed": "下载更新包失败。请检查网络连接、代理设置和磁盘空间，稍后重试。"
@@ -5538,15 +5537,17 @@
       "already_running": "扫描已在进行中",
       "analyzing_mod": "分析中: {name}",
       "cancelled_no_changes": "扫描已由用户中止，未对数据库进行任何修改。",
+      "check_metadata": "正在核对已安装模组…",
+      "check_steamcmd": "正在核对 SteamCMD 记录…",
       "failed": "扫描失败。请检查搜索路径、数据库状态和文件权限后重试。",
       "finished": "扫描完成",
       "indexing_files": "正在索引文件...",
       "no_valid_paths": "没有有效路径",
       "prepare_task": "准备扫描任务...",
-      "preparing": "正在准备扫描...",
       "processing_conflicts_runtime": "正在处理冲突与运行态收敛...",
       "reading_game_info": "正在读取游戏基础信息...",
       "start_failed": "启动扫描失败。请检查搜索路径、数据库状态和文件权限后重试。",
+      "subscriptions": "正在核对工坊订阅…",
       "title": "模组扫描"
     },
     "status": {
@@ -5846,7 +5847,6 @@
       "interlock_all_selected_locked": "选中的 Mod 已经处于联锁中",
       "interlock_no_selected_locked": "选中的 Mod 没有可解除的联锁",
       "link_failed": "设置 Mod 联锁失败。请稍后重试。",
-      "localize_no_workshop_items": "选中的模组中没有来自工坊的项",
       "reset_active_list_done": "启用列表已重置",
       "reset_active_list_no_base": "未找到可用于重置的官方模组或必要项，请先确认当前环境的游戏目录和模组扫描结果。",
       "running_lock": "游戏启动或运行期间已锁定启用列表，退出游戏后可修改。",
@@ -6345,10 +6345,14 @@
       },
       "search_next": "左键定位下一个符合条件的结果，右键定位上一个",
       "sort": {
+        "activation": "仅改变显示顺序，左侧数字仍是加载序号。同批按加载顺序排列，时间未知的排在最后。",
         "asc": "（升序）",
         "by_mode": "按{mode}排序",
         "clear": "__[[(点击恢复默认排序)]]__",
-        "desc": "（降序）"
+        "desc": "（降序）",
+        "estimated_subscription": "估算时间，Steam 首次检测到订阅于 {date}",
+        "no_subscription": "未找到 Steam 订阅记录",
+        "subscription": "按 Steam 订阅时间显示，不改变加载顺序。≈ 表示首次检测到订阅的时间，未知时间排在最后。"
       },
       "toggle_view": "切换列表视图",
       "visual_only": "__筛选和排序只供视觉检阅，^^不影响实际顺序^^，\n并且此状态下^^禁止拖拽排序或插入^^__"
@@ -6513,6 +6517,7 @@
       "actions": {
         "autosort": "自动排序",
         "force_scan": "强制扫描",
+        "game_running": "游戏运行中",
         "launch_game": "启动游戏",
         "launch_sync_tip": "将当前环境的清单写入游戏配置，再启动 RimWorld。",
         "launching": "启动中...",
@@ -6521,7 +6526,9 @@
         "saving": "保存中...",
         "scan": "扫描",
         "scanning": "扫描中...",
-        "sorting": "排序中..."
+        "sorting": "排序中...",
+        "wait_game": "等待游戏进程…",
+        "wait_workshop": "等待 Steam 工坊更新…"
       },
       "diff": {
         "compare_file": "对比文件",
@@ -6636,6 +6643,7 @@
       "conflicts": "冲突",
       "cooldown": "限流，稍后自动继续",
       "cost": "优先检查已启用的风险项。约 {review} 份只需检查关系，{translate} 份需要翻译和检查。已跳过 {skip} 份。部分短简介将合并处理，可能产生模型费用。",
+      "current_source": "当前原文",
       "discard": "清除断点",
       "discussion": "Steam 讨论帖",
       "empty": "未读到简介，可稍后重试",
@@ -6671,12 +6679,18 @@
       "links_incomplete": "部分链接暂不可用，已保留可用资料。",
       "links_limited": "已达到本次链接或文本上限，部分内容未审计。",
       "links_pending": "链接待审计",
+      "loading_cache": "正在读取本地简介…",
       "local": "本地",
       "mentions": "简介提及的 Mod",
       "open_steam": "打开 Steam 工坊页面（中键在 Steam 客户端打开）",
       "original": "查看原文",
       "parallel": "并发 {now}/{limit}",
       "paused": "任务已暂停",
+      "previous": "旧译",
+      "previous_description": "旧版译文 · 待更新",
+      "previous_hint": "原文有变化，暂时显示旧译。使用「全部」可更新。",
+      "previous_plan": "有 {titles} 个标题、{briefs} 份简介待更新，新译成功前保留旧译。另有 {reused} 份简介原文未变，沿用译文。",
+      "previous_result": "待更新旧译 · 标题 {titles} → {titlesLeft} · 简介 {briefs} → {briefsLeft} · 沿用 {reused}",
       "queue_counts": "运行 {running} · 排队 {waiting}",
       "queued": "已排队",
       "rate": "失败率 {rate}%",
@@ -6684,7 +6698,9 @@
       "related": "关联",
       "result": "完成 {done} · 未变 {skipped} · 无简介 {empty} · 未完成 {failed}",
       "resume": "继续上次任务（{n}）",
+      "retry_cache": "重试读取本地简介",
       "retry_image": "图片加载失败，点击重试",
+      "reused": "原文未变 · 沿用译文",
       "review_cost": "其中 {n} 项已完成，将重新检查冲突与关联，原文未变时保留中文译文。",
       "review_count": "复核 {done}/{total}",
       "review_failed": "复核失败，已保留上次结果",
@@ -6717,6 +6733,7 @@
       "updated_hint": "已更新，可重新翻译",
       "verifying": "核对数量",
       "view_counts": "仅界面统计",
+      "view_previous": "查看旧译",
       "working": "正在处理"
     },
     "collection": {
@@ -6794,7 +6811,7 @@
       },
       "search_placeholder": "筛选名称、包名、工坊 ID、路径...",
       "sort": {
-        "ctime": "按创建时间",
+        "ctime": "按文件创建时间",
         "mtime": "按修改时间",
         "name": "按名称 A-Z",
         "size": "按文件体积"
@@ -7203,9 +7220,11 @@
       "sort": {
         "assembly_file_count": "程序集数量",
         "audio_file_count": "音频数量",
+        "by_subscription": "按订阅时间",
         "def_file_count": "定义数量",
         "default": "默认",
-        "file_create_time": "创建时间",
+        "earliest_active": "最早启用",
+        "file_create_time": "文件创建时间",
         "file_modify_time": "修改时间",
         "file_size": "文件大小",
         "group": {
@@ -7219,21 +7238,28 @@
         "multiplayer_compat": "联机兼容性",
         "original_name": "原名",
         "patch_file_count": "补丁数量",
+        "recent_active": "最近启用",
         "series": "系列 0–9 A–Z",
         "series_short": "系列",
         "texture_file_count": "贴图数量",
+        "time_subscribed": "订阅时间",
+        "unknown_time": "时间未知",
         "xml_file_count": "XML数量"
       },
       "source": {
         "all": "全部",
+        "copies_hint": "默认隐藏已启用 Mod 的另一来源和本地历史版本。只改变显示，切换环境或重开后自动隐藏。",
         "enable_online": "启用工坊来源",
         "enable_self": "启用本地存储",
+        "hide_copies": "隐藏副本",
         "local": "本地",
+        "locked_copies": "{count} 个副本已锁定，前往「版本锁定」查看",
         "online": "线上",
         "online_off": "当前环境未使用 Steam 创意工坊。",
-        "replace_local": "替换本地",
-        "replace_online": "替换线上",
-        "self_off": "当前环境未使用 RimCrow 本地存储。启用后会将该目录链接到游戏。"
+        "replace_local": "切到线上",
+        "replace_online": "切到本地",
+        "self_off": "当前环境未使用 RimCrow 本地存储。启用后会将该目录链接到游戏。",
+        "show_copies": "显示副本"
       }
     },
     "mod_rule_editor": {
@@ -8368,12 +8394,14 @@
     "titles": {
       "chinese": "中文",
       "completed": "已补译 {count} 个标题",
-      "cost": "将通过已配置的 AI 翻译 {count} 个缺少中文名的标题，可能产生费用。仅发送原标题，已有译名和简介会保留。",
+      "cost": "将通过已配置的 AI 翻译 {count} 个标题，可能产生费用。仅发送原标题，简介不受影响。",
       "error": "标题翻译中断，已完成的译名已保留。",
       "fill": "补译 {count}",
-      "fill_hint": "只补译启用和停用列表中缺少中文名的标题",
+      "fill_hint": "补译启用和停用列表中缺少中文名或原名已变化的标题",
       "hint": "同时切换启用和停用列表的标题。详情始终保留原名。",
       "original": "原名",
+      "previous": "其中 {n} 个标题已改名，重译成功前保留旧译。",
+      "refresh_previous": "旧译 · 重译标题",
       "result": "已取得 {done}/{count} 个中文标题，未完成的部分可再次补译。",
       "stop": "停止",
       "subtitle": "中文标题",
@@ -8869,7 +8897,7 @@
         },
         "sort": {
           "change": "按变动时间",
-          "ctime": "按创建时间",
+          "ctime": "按文件创建时间",
           "mtime": "按修改时间",
           "name": "按名称 A-Z",
           "size": "按文件体积"
@@ -9176,5 +9204,77 @@
         }
       }
     }
+  },
+  "versionLocks": {
+    "added": "新增依赖",
+    "after": "目标版本",
+    "all": "全部",
+    "allShown": "选择筛选结果",
+    "back": "返回列表",
+    "before": "原本地版本",
+    "blocked": "请先在「版本锁定」中解锁，再切换来源",
+    "cancel": "取消任务",
+    "cancelled": "已取消，当前版本保持不变",
+    "check": "核对文件",
+    "checkHint": "已比对本地、锁定快照和工坊内容。若工坊已变化，可单独更新。",
+    "commitInfo": "只处理勾选项，自动保存平台清单。游戏配置在下次启动时同步。",
+    "confirm": "确认应用 {n} 项",
+    "current": "当前版本",
+    "different": "有差异",
+    "dirty": "启用清单有未保存的修改，请先保存再管理版本。",
+    "done": "已处理 {n} 项，平台清单已保存。",
+    "drift": "副本异常",
+    "error": "版本任务失败，请重新检查",
+    "files": "快照保存在游戏 Mods 目录外。恢复前会再次校验内容。",
+    "good": "已验证",
+    "hint": "锁定后从本地加载。工坊继续接收更新，只在你确认时替换本地文件。",
+    "history": "历史版本",
+    "inspect": "正在比对文件和依赖",
+    "keepOpen": "完成前请保持窗口打开。可在提交前取消。",
+    "local": "本地版本",
+    "localSource": "本地加载",
+    "lock": "锁定当前版本",
+    "lockHint": "按当前加载来源锁定。已有的不同本地副本将先备份，顺序不变。",
+    "locked": "已锁定",
+    "missing": "未启用的新增依赖",
+    "more": "验证、修复与解锁",
+    "new": "新建本地",
+    "noHistory": "还没有历史快照。锁定或更新时会保留完整文件。",
+    "offline": "本地已核对",
+    "online": "工坊版本",
+    "open": "未锁定",
+    "overlap": "与仍启用的 {name} 有同名 DLL，请单独核对",
+    "pick": "恢复并锁定此版",
+    "playing": "游戏运行期间可以查看和核对，退出后可修改版本。",
+    "preview": "预览更新",
+    "previous": "可回退",
+    "readOnly": "校验不会更改版本。",
+    "ready": "可以应用",
+    "refresh": "已完成版本操作，请重新扫描以刷新列表。",
+    "removed": "取消依赖",
+    "repair": "修复锁定副本",
+    "repairHint": "用已锁定的快照恢复本地文件。原有改动会另存快照。",
+    "replacing": "备份后替换",
+    "restore": "恢复已验证版本",
+    "rollback": "回退上一版",
+    "same": "内容相同",
+    "saving": "正在备份、校验并应用",
+    "scanning": "请等待扫描或刷新完成。",
+    "search": "搜索名称、包名、工坊编号或 #序号",
+    "selected": "已选 {n} / {total} 项",
+    "skipped": "已跳过",
+    "space": "预计额外空间约 {size}",
+    "stable": "标记为已验证",
+    "stableHint": "请在新地图和存档都能正常进入后，再标记这一批。",
+    "state": "状态",
+    "steam": "解锁并切回工坊",
+    "steamHint": "以后直接加载工坊更新，保留原有本地副本。",
+    "steamSource": "工坊加载",
+    "stopping": "正在取消，请稍候",
+    "title": "版本锁定",
+    "totals": "已锁定 {locked} 项，可回退 {previous} 项",
+    "unlock": "解锁并保留本地",
+    "unlockHint": "停止版本保护，保留当前的本地加载来源和历史快照。",
+    "updateHint": "替换前会保留旧版，缺少新增依赖的更新会跳过。"
   }
 }

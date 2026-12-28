@@ -18,6 +18,7 @@ export const useQuickDesk = defineStore('quickDesk', () => {
       const els = typeof document === 'undefined' ? [] : [...document.querySelectorAll('[data-log-position], [data-tour="log-viewer-panel"] *, [data-details-scroll], [data-ai-scroll]')]
       origin.value = {
         profile: mods.inventoryProfileId, selected: [...mods.selectedIds], source: mods.inactiveSource,
+        showCopies: mods.showInactiveCopies,
         tab: app.activeSidebarTab, panel, offsets: els.filter(el=>el.scrollTop>0).map(el=>[el,el.scrollTop]),
         views: [...views].map(([key, view]) => [key, view.snapshot()]),
       }
@@ -33,6 +34,7 @@ export const useQuickDesk = defineStore('quickDesk', () => {
     if (!saved || saved.profile !== mods.inventoryProfileId) return clear()
     mods.currentTargetId = ''
     mods.setInactiveSource(saved.source)
+    mods.setShowInactiveCopies?.(saved.showCopies)
     app.setSidebarTab(saved.tab)
     if (saved.selected.length) mods.selectMods(saved.selected.filter(id=>mods.takeModById(id)))
     else mods.clearSelection()

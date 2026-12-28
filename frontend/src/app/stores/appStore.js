@@ -5,8 +5,10 @@ import { ref, reactive, computed, watch } from 'vue'
 import { checkResult, deepClone, showUserErrorToast, toast, toUserMessage } from '../../shared/lib/common'
 import { startupPerfMark, startupPerfMeasure } from '../../shared/lib/startupPerf'
 import { useModStore } from '../../features/mod/stores/modStore'
+import { useBriefStore } from '../../features/mod/stores/briefStore'
 import { useGroupStore } from '../../features/mod/stores/groupStore'
 import { useOrderStore } from '../../features/load-order/orderStore'
+import { useOrderWorkspaceStore } from '../../features/load-order/orderWorkspaceStore'
 import { useRuleStore } from '../../features/rules/ruleStore'
 import { useConfirmStore } from '../../shared/components/modal/confirmStore'
 import { useProfileStore } from '../../features/profiles/profileStore'
@@ -47,7 +49,8 @@ export const useAppStore = defineStore('app', () => {
   const isLoading = ref(false)   // 加载状态
   const settingsReady = ref(false) // 后端设置已注入，避免其它 store 把默认空配置误判为用户配置
   const isGameRunning = ref(false) // 全局游戏运行状态
-  const isSuspended = ref(false) // 浏览器模式下的同页静默挂起状态
+  const isSuspended = ref(false)
+  const silentView = ref('')
   const translationModeEnabled = ref(false) // 翻译模式只影响当前前端会话，不写入后端设置。
   // 运行时会话与 UI 当前环境分离：这里只记录“游戏现在实际按谁在跑”。
   const runtimeSession = ref(createDefaultRuntimeSession())
@@ -129,8 +132,6 @@ export const useAppStore = defineStore('app', () => {
   const cancelPendingTaskIds = ref(new Set())
   const cancelPendingTimers = new Map()
   const CANCELLATION_PENDING_TIMEOUT_MS = 15000
-  let suspendRecoveryTimer = null
-  let suspendRecoveryPromise = null
   let modResidueCheckTimer = null
   let localeSwitchVersion = 0
 
@@ -705,7 +706,7 @@ export const useAppStore = defineStore('app', () => {
 
   const notifyFrontendReady = async () => {
     if (window.pywebview?.api?.monitor_frontend_ready) {
-      await window.pywebview.api.monitor_frontend_ready()
+      await window.pywebview.api.monitor_frontend_ready(true)
     }
   }
 
@@ -716,6 +717,9 @@ export const useAppStore = defineStore('app', () => {
   }
 
   const setRuntimeSession = (session = {}) => {
+    // Steam can start the game before a queued scan or launch response reaches the UI.
+    if (session?.state === 'launching' && isGameRunning.value
+      && Number(session.requested_at || 0) <= Number(runtimeSession.value.requested_at || 0)) return
     runtimeSession.value = {
       ...createDefaultRuntimeSession(),
       ...(session || {}),
@@ -740,6 +744,7 @@ export const useAppStore = defineStore('app', () => {
     // 保留列表状态的刷新只替换模组主数据，不进入三列表撤销历史。
     const previousSnapshot = isInit || preserveListState || modStore.activeLocked ? null : modStore.captureListHistorySnapshot()
     modStore.setMods(payload, { resetHistory: !!isInit, preserveListState })
+    void useBriefStore().hydrateLibrary(!!payload.library_pending)
     if (!preserveListState && previousSnapshot) {
       modStore.recordListHistory({
         before: previousSnapshot,
@@ -837,7 +842,7 @@ export const useAppStore = defineStore('app', () => {
     if (!checkResult(bootstrapRes, t('messages.app.action.load_startup_config', '加载启动配置'))) return false
     if (!applyStartupBootstrapPayload(bootstrapRes.data)) return false
 
-    const coreRes = await startupPerfMeasure('startup.get_mod_list_core', () => window.pywebview.api.get_mod_list_core())
+    const coreRes = await startupPerfMeasure('startup.get_mod_list_core', () => window.pywebview.api.get_mod_list_core(true))
     if (!checkResult(coreRes, t('messages.app.action.load_mod_list', '加载模组列表'))) return false
     if (coreRes.data?.is_first_db_init && coreRes.data?.context_healthy && (!coreRes.data?.all_mods || coreRes.data.all_mods.length === 0)) {
       toast.warning(t('messages.app.startup.first_db_init', '数据库正在进行首次初始化，此过程可能需要您等待一段时间，请您耐心等候。'), {position: "top-center",timeout: 10000})
@@ -952,6 +957,12 @@ export const useAppStore = defineStore('app', () => {
   }
 
   const requestModScan = async ({ forcedUpdate = false, specificPaths = null, preserveListState = false, forceCoreRefresh = false, sizeCheckOverride = null, sizeCheckPaths = null, startupWorkshopChanges = null, refreshRules = true, refreshBackups = true, refreshWorkspaceLibraries = true, silentSuccess = false } = {}) => {
+    // An app opened mid-game can enter silent mode before the startup
+    // inventory check completes. Don't turn an empty check into a wake scan.
+    // Explicit requests, detected changes and mandatory migrations still run.
+    if (isSuspended.value && silentSuccess && Array.isArray(startupWorkshopChanges) &&
+        !startupWorkshopChanges.length && !forcedUpdate && !forceCoreRefresh &&
+        !specificPaths?.length && !sizeCheckPaths?.length && useModStore().allModsMap.size) return false
     // 多次扫描请求合并时，只要有一次需要按新磁盘事实替换列表，就不能继续保留旧列表状态。
     const normalizeScanRequest = (request = {}) => {
       const normalizedPaths = Array.isArray(request.specificPaths)
@@ -1003,7 +1014,7 @@ export const useAppStore = defineStore('app', () => {
 
   const flushQueuedModScan = async () => {
     // API 返回任务 ID 之前任务表仍为空，这段时间也必须合并后续请求。
-    if (!pendingModScanRequested.value || activeModScanRequest.value || isScanRunning.value) return false
+    if (isSuspended.value || !pendingModScanRequested.value || activeModScanRequest.value || isScanRunning.value) return false
     const queuedRequest = pendingModScanRequested.value
     pendingModScanRequested.value = null
     // 延迟扫描同样要保留原始请求选项，避免排队后丢失列表状态策略。
@@ -1017,39 +1028,24 @@ export const useAppStore = defineStore('app', () => {
     return !!started
   }
 
-  const recoverFromSuspendedState = async () => {
-    if (suspendRecoveryPromise) return suspendRecoveryPromise
-
-    suspendRecoveryPromise = (async () => {
-      try {
-        activeModScanRequest.value = null
-        const clearedScanTasks = taskStore.settleActiveTasks('scan', {
-          status: 'cancelled',
-          message: t('tasks.message.scan_interrupted_by_suspend', '扫描因界面挂起而中断，请重新刷新。'),
-          metrics: { resumed_after_suspend: true },
-        })
-        if (clearedScanTasks > 0) {
-          toast.info(t('messages.app.suspend.cleared_scan_tasks', '已清理挂起前遗留的扫描任务，请按需重新刷新。'), { timeout: 2500 })
-        }
-
-        await waitForBackend()
-        if (window.pywebview?.api?.monitor_frontend_ready) {
-          await window.pywebview.api.monitor_frontend_ready()
-        }
-        const orderStore = useOrderStore()
-        const resumeSnapshot = orderStore.captureRuntimeRefreshSnapshot()
-        await refreshData(false, t('messages.app.history.refresh_after_game_exit', '游戏退出后刷新磁盘状态'))
-        await orderStore.presentRuntimeRefreshDiff(resumeSnapshot)
-      } catch (e) {
-        console.error("恢复挂起界面失败:", e)
-        showUserErrorToast(e, t('messages.app.error.resume_failed', '恢复界面失败。请刷新界面或重启软件后重试。'))
-      } finally {
-        isLoading.value = false
-        suspendRecoveryPromise = null
-      }
-    })()
-
-    return suspendRecoveryPromise
+  const resumeInventory = (detail = {}) => {
+    if (!isSuspended.value) return
+    silentView.value = ''
+    isSuspended.value = false
+    activeModScanRequest.value = null
+    taskStore.settleActiveTasks('scan', {
+      status: 'cancelled',
+      message: t('tasks.message.scan_interrupted_by_suspend', '扫描因界面挂起而中断，请重新刷新。'),
+      metrics: { resumed_after_suspend: true },
+    })
+    // The game owns ModsConfig.xml. Refresh just the workspace comparison,
+    // never replace the platform order, draft, selection or scroll position.
+    if (detail.config_changed || detail.config_unavailable) {
+      void useOrderWorkspaceStore().refresh()
+      if (detail.config_changed) toast.info(t('coexistAction.game_changed', '游戏清单已变化，平台顺序已保留。可在清单对比中查看差异。'))
+    }
+    if (!detail.retained) void notifyFrontendReady()
+    if (pendingModScanRequested.value) void flushQueuedModScan()
   }
 
   const scheduleModResidueCheck = (delayMs = 4500) => {
@@ -1138,6 +1134,40 @@ export const useAppStore = defineStore('app', () => {
     }
   }
   // 注册事件监听
+  const applyGameStatus = (detail = {}) => {
+    const incoming = detail.runtime_session || {}
+    const current = runtimeSession.value
+    if (detail.failure_reason === 'launch_timeout' && (
+      isGameRunning.value || Number(current.requested_at || 0) > Number(incoming.requested_at || 0)
+    )) return
+    if (detail.running || incoming.state === 'running') {
+      const dialog = useConfirmStore()
+      if (dialog.isVisible && dialog.state.launchTimeout) dialog.cancel()
+    }
+    if (detail.runtime_session) {
+      setRuntimeSession(detail.runtime_session)
+    } else {
+      isGameRunning.value = !!detail.running
+    }
+    const gameStatusMessage = translateMessagePayload(detail, '')
+    if (detail.profile_id && detail.last_played_time) {
+      useProfileStore().applyLastPlayedTime(detail.profile_id, detail.last_played_time)
+    }
+    if (detail.source === 'external' && gameStatusMessage) {
+      toast.info(gameStatusMessage, { timeout: 4000 })
+    }
+    if (
+      detail.failure_reason === 'launch_timeout'
+      && ['steam_client', 'steam_url'].includes(String(incoming.launch_mode || ''))
+    ) {
+      void handleSteamLaunchTimeout(detail)
+      return
+    }
+    if (detail.failure_reason && gameStatusMessage) {
+      showUserErrorToast(detail, t('messages.app.error.game_status_failed', '游戏启动状态异常。可能是游戏路径、启动参数或运行环境暂时不可用。'))
+    }
+  }
+
   const setupEventListeners = () => {
     // 防止重复添加监听器
     if (window._modManagerEventsInitialized) return
@@ -1149,7 +1179,7 @@ export const useAppStore = defineStore('app', () => {
       const current = profile.activeContext?.profile_id || profile.currentProfileId
       if (current && event.detail?.profile_id !== current) return
       void requestModScan({
-        preserveListState: true, forceCoreRefresh: true, silentSuccess: true, refreshBackups: false,
+        preserveListState: true, silentSuccess: true, refreshBackups: false,
       })
     })
 
@@ -1212,67 +1242,26 @@ export const useAppStore = defineStore('app', () => {
         console.info(t('messages.app.localize.complete_log', '{title}完成。成功 {success} 项，失败 {failed} 项。', { title: taskTitle, success: success_count, failed: error_count }), errors)
         if (status === 'cancelled') {
             toast.info(t('messages.app.localize.cancelled', '{title}已取消', { title: taskTitle }));
-            return
-        }
-        if (error_count > 0) {
+            if (!success_count) return
+        } else if (error_count > 0) {
             toast.warning(t('messages.app.localize.complete_with_errors', '{title}已完成，成功 {success} 项，失败 {failed} 项。', { title: taskTitle, success: success_count, failed: error_count }));
+        } else if (!Number(success_count) && detail.skipped_count) {
+            toast.info(t('coexistAction.no_change', '核对磁盘后无需复制，已跳过 {count} 项。', { count: detail.skipped_count }))
         } else {
             toast.success(t('messages.app.localize.complete_success', '{title}已完成：{count} 个模组', { title: taskTitle, count: success_count }));
         }
+        if (!Number(success_count)) return
         const sizeCheckPaths = Array.isArray(detail.size_check_paths)
           ? detail.size_check_paths.map(path => String(path || '').trim()).filter(Boolean)
           : []
-        void requestModScan({ preserveListState: true, forceCoreRefresh: true, sizeCheckPaths })
+        void requestModScan({ specificPaths: detail.success_paths, preserveListState: true, forceCoreRefresh: true, sizeCheckPaths })
     });
-    // 监听：游戏暂停
-    window.addEventListener('app-suspending', () => {
-      console.info('检测到游戏启动，停止所有界面活动。');
-      // 1. 设置全局加载状态，屏蔽用户操作
-      isLoading.value = true;
-      if (suspendRecoveryTimer) {
-        clearTimeout(suspendRecoveryTimer)
-        suspendRecoveryTimer = null
-      }
-    });
-    // 监听游戏状态变化
-    window.addEventListener('game-status-changed', (e) => {
-      const detail = e?.detail || {}
-      const runtimeSession = detail.runtime_session || {}
-      if (detail.runtime_session) {
-        setRuntimeSession(detail.runtime_session)
-      } else {
-        isGameRunning.value = !!detail.running
-      }
-      const gameStatusMessage = translateMessagePayload(detail, '')
-      if (detail.profile_id && detail.last_played_time) {
-        useProfileStore().applyLastPlayedTime(detail.profile_id, detail.last_played_time)
-      }
-      if (detail.source === 'external' && gameStatusMessage) {
-        toast.info(gameStatusMessage, { timeout: 4000 })
-      }
-      if (
-        detail.failure_reason === 'launch_timeout'
-        && ['steam_client', 'steam_url'].includes(String(runtimeSession.launch_mode || ''))
-      ) {
-        void handleSteamLaunchTimeout(detail)
-        return
-      }
-      if (detail.failure_reason && gameStatusMessage) {
-        showUserErrorToast(detail, t('messages.app.error.game_status_failed', '游戏启动状态异常。可能是游戏路径、启动参数或运行环境暂时不可用。'))
-      }
-    })
-    window.addEventListener('app-suspending', () => {
+    window.addEventListener('game-status-changed', (e) => applyGameStatus(e?.detail || {}))
+    window.addEventListener('app-suspending', (e) => {
+      silentView.value = e.detail?.desktop ? (e.detail.view === 'logs' ? 'logs' : 'home') : ''
       isSuspended.value = true
     })
-    window.addEventListener('app-resuming', () => {
-      isSuspended.value = false
-      isLoading.value = true
-      if (suspendRecoveryTimer) clearTimeout(suspendRecoveryTimer)
-      suspendRecoveryTimer = window.setTimeout(() => {
-        suspendRecoveryTimer = null
-        void recoverFromSuspendedState()
-      }, 120)
-    })
+    window.addEventListener('app-resuming', (e) => resumeInventory(e.detail || {}))
     // 通用进度更新
     window.addEventListener('global-progress', (e) => {
       const task = taskStore.upsertTask(e.detail)
@@ -1612,7 +1601,9 @@ export const useAppStore = defineStore('app', () => {
     return {
       type: 'warning',
       mode: 'actions',
-      title: t('messages.app.game_launch.steam_launch_failed.title', 'Steam 启动失败'),
+      title: data.timeout
+        ? t('messages.app.game_launch.steam_wait_title', '仍在等待 RimWorld')
+        : t('messages.app.game_launch.steam_launch_failed.title', 'Steam 启动失败'),
       message: `${toUserMessage(gameRes, t('messages.app.game_launch.steam_launch_failed.message', '无法提交 Steam 启动请求。'))}${urlNotice}`,
       actionButtons: [
         {
@@ -1708,7 +1699,7 @@ export const useAppStore = defineStore('app', () => {
     const confirmStore = useConfirmStore()
     if (gameRes?.data?.action === 'launch_prepare_failed') {
       await confirmStore.alert(
-        t('messages.app.game_launch.link_sync_failed.title', '模组链接同步失败'),
+        gameRes.data.version_lock ? t('versionLocks.title','版本锁定') : t('messages.app.game_launch.link_sync_failed.title', '模组链接同步失败'),
         toUserMessage(gameRes, t('messages.app.game_launch.link_sync_failed.message', '未能完成模组链接同步，本次未启动游戏。')),
         { type: 'error' },
       )
@@ -1739,8 +1730,10 @@ export const useAppStore = defineStore('app', () => {
         mode: 'confirm',
         type: warningConfig.type || 'warning',
         actionButtons: warningConfig.actionButtons,
+        launchTimeout: !!gameRes.data.timeout,
+        defaultActionValue: gameRes.data.timeout ? GAME_LAUNCH_ACTION.CANCEL : undefined,
       })
-      if (!choice || choice === GAME_LAUNCH_ACTION.CANCEL) return null
+      if (isGameRunning.value || !choice || choice === GAME_LAUNCH_ACTION.CANCEL) return null
       if (choice === GAME_LAUNCH_ACTION.CHECK_STEAM_STATUS) return await showSteamStatusForLaunch()
       if (choice === GAME_LAUNCH_ACTION.DISABLE_STEAM_LAUNCH) return await disableSteamLaunchForProfile(targetProfileId)
       return resolveGameLaunchWarning(await resumeLaunch(targetProfileId,choice,trialToken),targetProfileId,trialToken)
@@ -1755,12 +1748,13 @@ export const useAppStore = defineStore('app', () => {
   const handleSteamLaunchTimeout = async (detail) => {
     const runtimeSession = detail?.runtime_session || {}
     const profileId = String(runtimeSession.profile_id || '').trim()
-    if (!profileId) return
+    if (!profileId || useConfirmStore().isVisible) return
     const result = await resolveGameLaunchWarning({
       status: 'warning',
-      message: toUserMessage(detail, t('messages.app.game_launch.timeout_message', '未在限定时间内检测到游戏进程。')),
+      message: t('messages.app.game_launch.steam_wait_tip', '已向 Steam 提交启动请求，尚未检测到游戏进程。请先检查 Steam 下载或确认窗口。取消后仍会自动检测游戏。'),
       data: {
         action: 'resolve_steam_launch_failure',
+        timeout: true,
         profile_id: profileId,
         launch_method: runtimeSession.launch_mode,
         has_launch_args: !!runtimeSession.has_launch_args,
@@ -1999,14 +1993,14 @@ export const useAppStore = defineStore('app', () => {
     appVersion, buildMode, modProfilerTab, uiState, settings, settingsReady, isLoading, isDownloading, isScanRunning, updateState, translationModeEnabled,
     themes, currentTheme, userThemes, themeEditor, packageTransferDialog, recommendationExportDialog,
     // 布局与运行态
-    remoteImageCache, translationProviders, isTranslationProvidersLoaded, translationLanguageOptions, isTranslationLanguageOptionsLoaded, uiLanguageOptions, isUiLanguageOptionsLoaded, DEFAULT_DETAILS_LAYOUT, DETAILS_LAYOUT_MAPS, DEFAULT_MAIN_LAYOUT, MAIN_LAYOUT_MAPS, SIDEBAR_TABS, activeSidebarTab, isGameRunning, isSuspended, runtimeSession, upgradeContext,
+    remoteImageCache, translationProviders, isTranslationProvidersLoaded, translationLanguageOptions, isTranslationLanguageOptionsLoaded, uiLanguageOptions, isUiLanguageOptionsLoaded, DEFAULT_DETAILS_LAYOUT, DETAILS_LAYOUT_MAPS, DEFAULT_MAIN_LAYOUT, MAIN_LAYOUT_MAPS, SIDEBAR_TABS, activeSidebarTab, isGameRunning, isSuspended, silentView, runtimeSession, upgradeContext,
     // 生命周期与通用工具
     initialize, checkResult, refreshData, loadStartupCoreData, refreshRuleData, refreshBackupData, loadStartupInventorySummary, openModConflicts, openConflictLog, toggleUiState, scalePx, performDatabaseCleanup, recordScroll, getScroll, enterSleepMode, exitSleepMode,
     refreshModsData, refreshModCoreData, refreshModEnrichment, requestModScan,
     // 图片与缓存
     getThumbUrl, getCoverUrl, getLocalUrl, getRemoteUrl, refreshRemoteImageCacheStats, clearRemoteImageCache, ensureTranslationProviders, ensureLanguageOptions, ensureTranslationLanguageOptions, ensureUiLanguageOptions, createUserLocale, normalizeTranslationSettings, getTranslationFeatureSettings, saveTranslationFeatureSettings,
     // 路径与游戏启动
-    checkPath, checkPaths, launchGame, autoDetectPaths, getDefaultExternalPaths, openPath, openFile, readTextFile, getFilePath, getFolderPath, deletePath, deletePaths, openUrl,
+    checkPath, checkPaths, launchGame, applyGameStatus, autoDetectPaths, getDefaultExternalPaths, openPath, openFile, readTextFile, getFilePath, getFolderPath, deletePath, deletePaths, openUrl,
     // 下载与工坊
     startDownload, waitForDownload, downloadWorkshopItems, getCollectionItems, downloadPackageIds, subscribePackageIds, openSteamWorkshopById,
     openSteamWorkshopUrl, unsubscribeWorkshopIds, subscribeWorkshopIds, subscribeInstallSources, downloadInstallSources, openInstallSource,

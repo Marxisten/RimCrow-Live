@@ -30,8 +30,15 @@
         <h2 data-mod-original-title class="font-bold leading-tight line-clamp-2 text-shadow wrap-break-word adaptive-text"
           @contextmenu.prevent.stop="copyDetailValue(t('common.field.name', '名称'), selectedMod.name)"
           :style="{ fontSize: 'max(0.95rem, ' + computedFontSize + ')' }" v-tooltip="selectedMod.name">{{ selectedMod.name }}</h2>
-        <p v-if="subtitle" data-mod-subtitle class="mt-1 truncate text-[0.8rem] font-medium leading-tight text-sky-100 text-shadow-lg"
-          v-tooltip="subtitle" @contextmenu.prevent.stop="copyDetailValue(t('ui.titles.subtitle', '中文标题'), subtitle)">{{ subtitle }}</p>
+        <div v-if="subtitle" class="mt-1 flex items-center gap-1.5">
+          <p data-mod-subtitle class="min-w-0 truncate text-[0.8rem] font-medium leading-tight text-sky-100 text-shadow-lg"
+            v-tooltip="subtitle" @contextmenu.prevent.stop="copyDetailValue(t('ui.titles.subtitle', '中文标题'), subtitle)">{{ subtitle }}</p>
+          <button v-if="selectedMod.previous_title_zh && !selectedMod.title_zh" type="button" data-title-previous
+            class="shrink-0 rounded bg-bg-deep/80 px-1.5 py-0.5 text-[11px] text-accent-warn hover:underline disabled:opacity-60"
+            :disabled="titles.busy || !canTranslateTitle" @click.stop="titles.translate(selectedMod)">
+            {{ t('ui.titles.refresh_previous', '旧译 · 重译标题') }}
+          </button>
+        </div>
         <button v-else-if="canTranslateTitle" type="button" data-title-single
           class="mt-1 text-xs text-accent-primary hover:underline disabled:opacity-50" :disabled="titles.busy"
           @click.stop="titles.translate(selectedMod)">{{ t('ui.titles.translate', '翻译标题') }}</button>
@@ -211,6 +218,14 @@
                 <svg v-show="selectedMod.save_breaking===false" class=" text-accent-success size-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
               </div>
               <div class="row-span-2 col-span-3 p-2 pr-3 space-y-1 flex flex-col justify-center text-xs text-text-dim bg-bg-overlay/5 rounded-lg border border-border-base/5">
+                <div v-if="selectedMod.workshop_id || selectedMod.coexist_workshop_variant || subscriptionTime(selectedMod)"
+                  data-detail-subscription class="flex justify-between items-center gap-1"
+                  :title="isObservedSubscription(selectedMod) ? t('tooltip.mod_list.sort.estimated_subscription', '估算时间，Steam 首次检测到订阅于 {date}', { date: formatDetailDate(subscriptionTime(selectedMod)) }) : undefined">
+                  <span class="flex-1 font-bold truncate min-w-0">{{ t('ui.mod_list.sort.time_subscribed', '订阅时间') }}</span>
+                  <span :class="subscriptionTime(selectedMod) ? 'text-accent-primary' : ''">
+                    {{ subscriptionTime(selectedMod) ? (isObservedSubscription(selectedMod) ? '≈ ' : '') + formatDetailDate(subscriptionTime(selectedMod)) : t('ui.mod_list.sort.unknown_time', '时间未知') }}
+                  </span>
+                </div>
                 <div class="flex justify-between items-center">
                   <span class="flex-1 font-bold truncate min-w-0">{{ t('ui.mod_details.time.file_create', '文件创建时间：') }}</span>
                   {{ formatDetailDate(selectedMod.file_create_time) }}
@@ -524,15 +539,18 @@
           <!-- 描述 (HTML) -->
           <div v-if="block.id === 'description'" class="p-1 space-y-2">
             <h3 class="text-xs font-bold text-text-dim uppercase tracking-wider border-b border-border-base/5 pb-1">{{ t('ui.mod_details.description', '描述') }}</h3>
-            <div v-if="brief.translation" class="space-y-1.5">
+            <div v-if="displayTranslation" class="space-y-1.5">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-accent-primary">{{ t('ui.brief.translation', '中文翻译') }} · {{ brief.source === 'steam' ? 'Steam' : t('ui.brief.local', '本地') }}</span>
-                <button class="text-xs text-text-dim hover:text-accent-primary" @click="showOriginal = !showOriginal">
-                  {{ showOriginal ? t('ui.brief.translated', '显示译文') : t('ui.brief.original', '查看原文') }}
+                <span v-if="previousBrief" data-description-previous class="text-xs font-bold text-accent-warn">
+                  {{ showOriginal ? t('ui.brief.current_source', '当前原文') : t('ui.brief.previous_description', '旧版译文 · 待更新') }}
+                </span>
+                <span v-else class="text-xs font-bold text-accent-primary">{{ t('ui.brief.translation', '中文翻译') }} · {{ brief.source === 'steam' ? 'Steam' : t('ui.brief.local', '本地') }}</span>
+                <button v-if="!previousBrief || brief.source_text" class="shrink-0 text-xs text-text-dim hover:text-accent-primary" @click="showOriginal = !showOriginal">
+                  {{ showOriginal ? (previousBrief ? t('ui.brief.view_previous', '查看旧译') : t('ui.brief.translated', '显示译文')) : t('ui.brief.original', '查看原文') }}
                 </button>
               </div>
             </div>
-            <div v-viewer.rebuild="imageViewerOptions" :data-brief-translation="brief.translation ? '' : undefined"
+            <div v-viewer.rebuild="imageViewerOptions" :data-brief-translation="displayTranslation ? '' : undefined"
               class="prose prose-invert prose-sm max-w-none text-text-soft leading-relaxed wrap-break-word"
               @error.capture="onDescriptionError" @click="onDescriptionClick" v-html="formattedDescription"></div>
           </div>
@@ -590,6 +608,7 @@ import ModRelationStatus from './ModRelationStatus.vue'
 import ModBriefRelations from './ModBriefRelations.vue'
 import ModBriefToolbar from './ModBriefToolbar.vue'
 import StartupMark from '../profiler/StartupMark.vue'
+import { isObservedSubscription, subscriptionTime } from './lib/subscriptionTime.js'
 import ModLocalization from './ModLocalization.vue'
 import { useBriefStore } from './stores/briefStore'
 import { useSearchStore } from './stores/searchStore'
@@ -702,9 +721,11 @@ const showRelationStatus = computed(() => {
 const selectedModIconUrl = computed(() => resolveModIconUrl(selectedMod.value))
 const modType = computed(() => modStore.displayModType(selectedMod.value))
 const detailDateFormatterOptions = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }
-const formatDetailDate = (value) => value
-  ? new Date(value).toLocaleString(getCurrentLocale(), detailDateFormatterOptions)
-  : t('common.status.none', '无')
+const detailDateFormatter = computed(() => new Intl.DateTimeFormat(getCurrentLocale(), detailDateFormatterOptions))
+const formatDetailDate = value => {
+  const date = value && new Date(value)
+  return date && Number.isFinite(date.getTime()) ? detailDateFormatter.value.format(date) : t('common.status.none', '无')
+}
 
 const copyDetailValue = async (label, value) => {
   const text = Array.isArray(value)
@@ -770,8 +791,8 @@ const filteredKnownTags = computed(() => {
   )
 })
 const formattedDescription = computed(() => {
-  const source = brief.value?.source_text || selectedMod.value?.description || ''
-  const translation = showOriginal.value ? '' : brief.value?.translation
+  const source = brief.value?.source_text ?? selectedMod.value?.description ?? ''
+  const translation = showOriginal.value && source ? '' : displayTranslation.value
   if (!source && !translation) return t('ui.mod_details.description_empty', '该Mod未提供描述。')
   return renderBriefDescription(source, translation, src => appStore.getRemoteUrl(src))
 })
@@ -810,6 +831,8 @@ function onDescriptionClick(event) {
 // 辅助计算：是否有依赖项或冲突项
 const briefJobs = useBriefStore()
 const brief = computed(() => briefJobs.lookup(selectedMod.value))
+const previousBrief = computed(() => !brief.value.translation && !!brief.value.previous_translation)
+const displayTranslation = computed(() => brief.value.translation || brief.value.previous_translation || '')
 const showOriginal = ref(false)
 watch(() => selectedMod.value?.path_hash, () => { showOriginal.value = false })
 watch(() => [selectedMod.value?.path_hash, selectedMod.value?.brief_has_links, profileStore.activeContext?.profile_id], (_, __, onCleanup) => {

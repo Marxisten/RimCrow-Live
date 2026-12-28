@@ -115,6 +115,28 @@ try {
   assert.equal(new URL(coverUrls[0]).searchParams.get('variant'),'cover')
   assert.equal(new URL(coverUrls[0]).searchParams.get('path'),'D:/示例 1/Preview.png')
   console.log('PASS default detail order and versioned cover URLs')
+  await page.evaluate(() => {
+    const item = mods.allModsMap.get('demo.addon')
+    Object.assign(item, {
+      file_create_time:new Date(2026,11,25).getTime(), file_modify_time:new Date(2026,11,27).getTime(),
+      time_subscribed:new Date(2026,11,20,13,46,41).getTime(), subscription_time_source:'observed',
+    })
+    appState.settings.ui.mod_details_layout.push({ id:'time_info', visible:true })
+  })
+  const subscription=page.locator('[data-detail-subscription]')
+  await subscription.waitFor({timeout:3000})
+  assert.match(await subscription.innerText(),/订阅时间[\s\S]*≈.*2026.*12.*20.*13:46:41/)
+  assert.match(await subscription.getAttribute('title'),/估算/)
+  await page.evaluate(()=>{mods.allModsMap.get('demo.addon').subscription_time_source='steam'})
+  assert.doesNotMatch(await subscription.innerText(),/≈/)
+  assert.equal(await subscription.getAttribute('title'),null)
+  assert.match(await subscription.locator('..').innerText(),/文件创建时间[\s\S]*25[\s\S]*文件修改时间[\s\S]*27/)
+  await page.evaluate(()=>{
+    const item=mods.allModsMap.get('demo.addon')
+    for (const key of ['file_create_time','file_modify_time','time_subscribed','subscription_time_source']) delete item[key]
+    appState.settings.ui.mod_details_layout.pop()
+  })
+  console.log('PASS subscription details separate exact and estimated dates from file dates')
   assert.deepEqual(await states.allInnerTexts(), ['已启用', '未启用', '未启用', '未启用', '已启用'])
   assert.equal(await page.getByText('未生效', { exact: true }).count(), 1)
   assert.equal(await states.evaluateAll(nodes => nodes.filter(n => n.nextElementSibling?.querySelector('svg')).length), 4)
@@ -327,12 +349,15 @@ try {
     const before = row().rowSize
     mods.activeIds = ['demo.lib']
     mods.updateInactiveIds()
+    if (row()) throw new Error('Active archive remained visible in the default inactive list')
+    mods.setShowInactiveCopies(true)
     const state = [row().locked, row().open, row().rowSize === before, mods.inactiveIds.includes('demo.lib')]
     mods.activeIds = []
     mods.updateInactiveIds()
     return [...state, row().locked, row().open]
   })
   assert.deepEqual(locked, [true, true, true, false, false, true])
+  await page.evaluate(() => mods.setShowInactiveCopies(false))
   const batches = await page.evaluate(async () => {
     const activeCalls = []
     const cold = []

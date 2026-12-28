@@ -22,6 +22,82 @@ function prepare(data={}) {
   return mods
 }
 
+test('inactive views hide both directions by default and showing copies is a view-only change',()=>{
+  const mods=prepare()
+  const before=JSON.stringify([mods.activeIds,mods.savedActiveIds,mods.inactiveIds,mods.savedInactiveIds,mods.tempIds])
+  for (const [source,ordinary,extra] of [
+    ['local','inactive',['a','c']], ['online','inactive_steam',['b_steam']], ['all','inactive',['a','b_steam','c']],
+  ]) {
+    mods.setInactiveSource(source)
+    assert.deepEqual(mods.inactiveViewIds,[ordinary])
+    assert.equal(mods.inactiveCopies.count,extra.length)
+    mods.setShowInactiveCopies(true)
+    assert.deepEqual(mods.inactiveViewIds,[ordinary,...extra])
+    mods.selectMods(extra,extra[0])
+    mods.currentTargetId=extra[0]
+    mods.setShowInactiveCopies(false)
+    assert.deepEqual(mods.selectedIds,[])
+    assert.equal(mods.currentTargetId,'')
+    assert.deepEqual(mods.inactiveViewIds,[ordinary])
+  }
+  assert.equal(JSON.stringify([mods.activeIds,mods.savedActiveIds,mods.inactiveIds,mods.savedInactiveIds,mods.tempIds]),before)
+  assert.equal(mods.listHistoryTotal,0)
+  assert.equal(mods.isDirty,false)
+})
+
+test('same names stay visible, locks stay read-only, and a released pair returns on deactivation',async()=>{
+  const a=pair('first'), second=pair('second'), pinned=pair('pinned'), absent=pair('absent')
+  for(const mod of [a,second,pinned,absent]) mod.name=mod.display_name='相同名称'
+  pinned.version_lock={digest:'abc'}
+  absent.coexist_workshop_variant.isMissing=true
+  const mods=prepare({all_mods:[a,second,pinned,absent],active_load_order:['FIRST_STEAM','pinned','absent']})
+  assert.deepEqual(mods.inactiveViewIds,['second'])
+  assert.deepEqual(mods.inactiveCopies.locked,['pinned'])
+  mods.setShowInactiveCopies(true)
+  assert.deepEqual(mods.inactiveViewIds,['second','first'])
+  mods.selectMods(['first_steam'])
+  mods.setShowInactiveCopies(false)
+  assert.deepEqual(mods.selectedIds,['first_steam'])
+  assert.equal(await mods.changeModsActive(['first_steam'],false),true)
+  assert.deepEqual(mods.inactiveViewIds,['first_steam','second'])
+  mods.setInactiveSource('local')
+  assert.deepEqual(mods.inactiveViewIds,['first','second'])
+  await mods.undoListHistory()
+  assert.deepEqual(mods.inactiveViewIds,['second'])
+  assert.equal(await mods.switchActiveSources('local'),true)
+  mods.setInactiveSource('online')
+  assert.deepEqual(mods.inactiveViewIds,['second_steam'])
+  mods.setShowInactiveCopies(true)
+  assert.deepEqual(mods.inactiveViewIds,['second_steam','first_steam'])
+})
+
+test('an exact counterpart jump can reveal it without rewriting the enabled source',async()=>{
+  const mods=prepare()
+  document.querySelectorAll=()=>[]
+  await mods.revealModReference('a')
+  assert.equal(mods.currentTargetId,'a_steam')
+  assert.equal(mods.showInactiveCopies,false)
+  await mods.revealModReference('a',{exact:true})
+  assert.equal(mods.showInactiveCopies,true)
+  assert.equal(mods.currentTargetId,'a')
+  assert.ok(mods.inactiveViewIds.includes('a'))
+  assert.deepEqual(mods.activeIds,baseline)
+  assert.equal(mods.isDirty,false)
+})
+
+test('the source index is shared across tabs and resets with the inventory',()=>{
+  const mods=prepare()
+  mods.setShowInactiveCopies(true)
+  const index=mods.inactiveCopies
+  mods.setInactiveSource('online')
+  mods.selectMods(['a_steam'])
+  mods.setInactiveSource('all')
+  assert.strictEqual(mods.inactiveCopies,index)
+  mods.reset()
+  assert.equal(mods.showInactiveCopies,false)
+  assert.equal(mods.inactiveCopies.count,0)
+})
+
 test('mixed multi-select swaps each current source, updates selection and undoes in one step',async()=>{
   const mods=prepare()
   mods.selectMods(['a_steam','b','online'],'a_steam')
@@ -71,6 +147,8 @@ test('all enabled is independent of filters, inactive/temp rows and the saved ba
   assert.equal(mods.listHistoryTotal,1)
   assert.equal(await mods.switchActiveSources('steam'),true)
   assert.deepEqual(mods.activeIds,['a_steam','ludeon.rimworld','b_steam','online','c_steam','local'])
+  assert.deepEqual(mods.inactiveViewIds,['inactive'])
+  mods.setShowInactiveCopies(true)
   assert.deepEqual(mods.inactiveViewIds,['inactive','a','b','c'])
   assert.deepEqual(mods.savedActiveIds,baseline)
   assert.equal(await mods.switchActiveSources('swap', ['b_steam','b_steam','inactive','a']),true)
@@ -156,4 +234,78 @@ test('single switch and mixed command respect game lock and never touch off-list
   assert.equal(mods.listHistoryTotal,1)
   assert.deepEqual(mods.activeIds,['a_steam','ludeon.rimworld','b_steam','online','c_steam','local'])
   assert.deepEqual(mods.inactiveIds,['inactive'])
+})
+
+test('new local copy preserves Steam even while locked and updates the saved source without losing drafts', () => {
+  for (const locked of [true, false]) {
+    const mods = prepare({all_mods:[asset('online','workshop'),asset('edit','self')], active_load_order:['online']})
+    mods.activeIds = ['edit','online']
+    mods.selectMods(['online'],'online')
+    if (locked) useAppStore().runtimeSession = {state:'running'}
+    mods.setMods({all_mods:[pair('online','local'),asset('edit','self')],
+      active_load_order:['online_steam'],active_load_version_token:{generation:2}}, {preserveListState:true})
+    assert.deepEqual(mods.activeIds,['edit','online_steam'])
+    assert.deepEqual(mods.savedActiveIds,['online_steam'])
+    assert.equal(mods.activeLoadVersionToken.generation,2)
+    assert.equal(mods.lastSelectedMod.store,'workshop')
+    assert.equal(mods.isDirty,true)
+  }
+})
+
+test('a delayed core refresh after coexistence cannot replace a deliberate local choice or accept other disk edits', () => {
+  const mods = prepare({all_mods:[asset('online','workshop'),pair('local')],active_load_order:['online','local']})
+  mods.setMods({all_mods:[pair('online'),pair('local')],active_load_order:['online_steam','local'],
+    active_load_version_token:{generation:3}}, {preserveListState:true})
+  assert.deepEqual(mods.activeIds,['online_steam','local'])
+  assert.equal(mods.isDirty,false)
+  mods.setMods({all_mods:[pair('online'),pair('local')],active_load_order:['local_steam','online_steam'],
+    active_load_version_token:{generation:4}}, {preserveListState:true})
+  assert.deepEqual(mods.activeIds,['online_steam','local'])
+  assert.equal(mods.activeLoadVersionToken.generation,3)
+})
+
+test('Steam views are reused and always follow physical edits, replacements and new inventories', () => {
+  const mods=prepare()
+  const view=mods.takeModById('a_steam')
+  assert.equal(view, mods.takeModById('a_steam'))
+  const root=mods.allModsMap.get('a')
+  root.coexist_workshop_variant.name='v2'
+  root.last_active_time=123
+  const updated=mods.takeModById('a_steam')
+  assert.equal(updated.name,'v2')
+  assert.equal(updated.last_active_time,123)
+  assert.equal(mods.takeModById('a').name,'a')
+  root.coexist_workshop_variant = asset('a','workshop',{name:'v3',path_hash:'new'})
+  assert.equal(mods.takeModById('a_steam').path_hash,'new')
+  assert.equal(mods.takeModById('a_steam').name,'v3')
+  mods.setMods({all_mods:[pair('a')], active_load_order:['a_steam']})
+  assert.equal(mods.takeModById('a_steam').name,'a')
+  assert.equal(mods.includesActivePackage('a'),true)
+  assert.equal(mods.includesActivePackage('a_steam'),true)
+  assert.equal(mods.includesActivePackage('inactive'),false)
+})
+
+test('reselecting a Mod reuses links, while explicit refresh and a replaced brief always work', async () => {
+  const mods=prepare()
+  const {useBriefStore}=await import('../src/features/mod/stores/briefStore.js')
+  const jobs=useBriefStore()
+  const steam=mods.takeModById('a_steam')
+  const local=mods.takeModById('a')
+  let calls=0
+  window.pywebview.api.mod_brief_links=async()=> {
+    calls++
+    return {status:'success',data:{links:{items:[]},links_pending:false}}
+  }
+  await jobs.fetchLinks(steam)
+  const result=jobs.lookup(steam)
+  await jobs.fetchLinks(steam)
+  assert.equal(calls,1)
+  assert.equal(jobs.lookup(steam),result)
+  await jobs.fetchLinks(steam,true)
+  assert.equal(calls,2)
+  await jobs.fetchLinks(local)
+  assert.equal(calls,3)
+  mods.allModsMap.get('a').coexist_workshop_variant.ai_brief={state:'ready'}
+  await jobs.fetchLinks(steam)
+  assert.equal(calls,4)
 })

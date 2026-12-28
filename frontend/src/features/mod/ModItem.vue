@@ -24,8 +24,9 @@
       :class="[searchMatch ? 'ring-2 ring-accent-highlight scale-[1.02] z-20' : '', cardClass]"
       :style="getCardStyle(item_id)"
       v-preview="modData">
-      <span v-if="modData.ai_brief?.state === 'updated'" data-brief-updated class="shrink-0 rounded border border-accent-warn/30 bg-accent-warn/10 px-1 text-[0.65rem] text-accent-warn">
-        {{ t('ui.brief.updated', '已更新') }}
+      <span v-if="hasPrevious || modData.ai_brief?.state === 'updated'" data-brief-updated class="shrink-0 rounded border border-accent-warn/30 bg-accent-warn/10 px-1 text-[0.65rem] text-accent-warn"
+        :title="hasPrevious ? t('ui.brief.previous_hint', '原文有变化，暂时显示旧译。使用「全部」可更新。') : undefined">
+        {{ hasPrevious ? t('ui.brief.previous', '旧译') : t('ui.brief.updated', '已更新') }}
       </span>
       <div v-if="showIcon">
         <!-- 图标 -->
@@ -133,7 +134,12 @@
             <span v-if="modData.disabled" class="mr-1 rounded bg-accent-danger/15 px-1 text-xs font-bold text-accent-danger">{{ t('ui.mod.status.disabled', '已禁用') }}</span>
             <button v-if="isReplacement" type="button" class="mr-1 rounded bg-accent-primary/15 px-1 text-xs font-bold text-accent-primary hover:bg-accent-primary/25 disabled:opacity-50"
               :disabled="modStore.activeLocked" @click.stop="modStore.changeModsActive([item_id], true)" @dblclick.stop>
-              {{ isWorkshopCoexistSource ? t('ui.mod_list.source.replace_local', '替换本地') : t('ui.mod_list.source.replace_online', '替换线上') }}
+              {{ isWorkshopCoexistSource ? t('ui.mod_list.source.replace_local', '切到线上') : t('ui.mod_list.source.replace_online', '切到本地') }}
+            </button>
+            <button v-if="activeRow && modData.version_lock" type="button" class="mr-1 inline-flex align-middle"
+              :class="modData.version_lock.missing ? 'text-accent-danger' : modData.version_lock.update ? 'text-accent-warn' : 'text-accent-success'"
+              :title="t('versionLocks.title','版本锁定')" @click.stop="modStore.versionScope=[item_id]" @dblclick.stop>
+              <Lock class="size-3.5"/>
             </button>
             <span v-if="hasConflict" class="conflict-name" data-conflict-name v-tooltip="issueTooltip">{{ displayName }}</span>
             <template v-else>{{ displayName }}</template>
@@ -156,7 +162,14 @@
         </span>
       </div>
 
-      <StartupMark v-if="activeRow && !sectionHeader" :mod="modData"/>
+      <time v-if="(activationView || subscriptionView) && !sectionHeader"
+        :data-activation-time="activationView ? '' : null" :data-subscription-time="subscriptionView ? '' : null"
+        :datetime="viewDate?.toISOString()" :title="dateTitle"
+        class="shrink-0 whitespace-nowrap rounded px-1 py-0.5 text-[0.68rem] tabular-nums"
+        :class="!viewDate ? 'text-text-dim' : subscriptionView ? 'bg-accent-primary/10 text-accent-primary' : 'bg-accent-success/10 text-accent-success'">
+        {{ viewDate ? viewDateLabel : t('ui.mod_list.sort.unknown_time', '时间未知') }}
+      </time>
+      <StartupMark v-else-if="activeRow && !sectionHeader" :mod="modData"/>
 
       <!-- 可替换版本 / 共存同步提示 -->
       <div v-if="!sectionHeader && modNoticeTooltip" :class="[`rounded-4xl cursor-help text-sm font-bold
@@ -220,6 +233,7 @@
 import { computed, nextTick } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import StartupMark from '../profiler/StartupMark.vue'
+import { isObservedSubscription, subscriptionTime } from './lib/subscriptionTime.js'
 import { useQuickDesk } from './stores/quickDesk.js'
 const desk = useQuickDesk()
 import { MOD_SIGN_COLORS, ISSUE_TYPE, MOD_TYPE_ICON_MAP, IconSteam, IconSelf, getIssueTitle, getModSignColorLabel, getModTypeLabel, getStoreTypeLabel, isConflictIssueType } from '../../shared/lib/constants'
@@ -235,7 +249,7 @@ import { extractSectionHeaderTitle, isSectionHeaderTitle, sortByDisplayName, sor
 import { normalizePackageId, normalizePackageToken } from './lib/modIdentity'
 import { isOfficialMod } from './lib/packageScope'
 import { X, OctagonX, FolderInput, Tag, Group, Palette, BetweenHorizontalStart, Redo2, ChevronDown, ChevronsDown, ChevronUp, ChevronsUp, ChessPawn, MessageSquareHeart, Download, Eraser, FolderMinus, SquareX, Trash2, Cable, Link2, Link2Off, PencilRuler, MegaphoneOff, Megaphone, ExternalLink, Flag, FlagOff, Copy, RefreshCw, CircleSlash2, CircleCheckBig, BotMessageSquare, CircleFadingPlus, CornerUpRight, Lock, LockOpen, SquaresExclude, Package, ChevronsDownUp, ChevronsUpDown } from 'lucide-vue-next';
-import { t } from '../../shared/i18n.js'
+import { getCurrentLocale, t } from '../../shared/i18n.js'
 
 
 const props = defineProps({
@@ -247,6 +261,8 @@ const props = defineProps({
   showTypeIcon: { type: Boolean, default: true },
   simple: { type: Boolean, default: false },
   activeRow: { type: Boolean, default: false },
+  activationView: { type: Boolean, default: false },
+  subscriptionView: { type: Boolean, default: false },
   chineseTitle: { type: Boolean, default: false },
   listColor: { type: String, default: 'primary'}, // 用于不同列表的颜色区分
   isSelected: { type: Boolean, default: false },
@@ -281,6 +297,26 @@ const countSuffixWithUnit = (count) => t('common.count.suffix_unit', ' ({count}�
 // 使用 computed 缓存，只有当 id 变化时才重新获取对象
 // 极大地减少了父组件重绘时的计算量
 const modData = computed(() => modStore.takeModById(props.item_id))
+const estimated = computed(() => props.subscriptionView && isObservedSubscription(modData.value))
+const viewDate = computed(() => {
+  const ms = props.subscriptionView ? subscriptionTime(modData.value) : Number(modData.value?.last_active_time)
+  return ms > 0 && ms <= 8.64e15 ? new Date(ms) : null
+})
+const dateTitle = computed(() => {
+  const full = viewDate.value?.toLocaleString(getCurrentLocale())
+  if (!props.subscriptionView) return full
+  if (!full) return t('tooltip.mod_list.sort.no_subscription', '未找到 Steam 订阅记录')
+  return estimated.value ? t('tooltip.mod_list.sort.estimated_subscription', '估算时间，Steam 首次检测到订阅于 {date}', { date: full }) : full
+})
+const viewDateLabel = computed(() => {
+  const date = viewDate.value
+  if (!date) return ''
+  const two = value => String(value).padStart(2, '0')
+  const day = [date.getMonth() + 1, date.getDate()].map(two).join('/')
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(':')
+  return (estimated.value ? '≈ ' : '') + day + ' ' + time
+})
+const hasPrevious = computed(() => !!(modData.value?.previous_title_zh || modData.value?.ai_brief?.previous_translation))
 const modGroups = computed(() => groupStore.takeGroupsByModId(props.item_id))
 // const modIcon = computed(() => modStore.getIconUrl(props.id))
 const displayName = computed(() => listModTitle(modData.value, props.chineseTitle && !props.sectionHeader) || props.item_id)
@@ -311,8 +347,8 @@ const focusGroupPanel = (group = {}) => {
 
 // 是否启用
 const isReplacement = computed(() => modStore.isSourceReplacement(props.item_id))
-const isActive = computed(() => !isReplacement.value && modStore.activeIds.some(id => normalizePackageId(id) === currentCanonicalId.value))
-const mpCompatActive = computed(() => modStore.activeIds.some(id => normalizePackageId(id) === 'rwmt.multiplayercompatibility'))
+const isActive = computed(() => !isReplacement.value && modStore.includesActivePackage(currentCanonicalId.value))
+const mpCompatActive = computed(() => modStore.includesActivePackage('rwmt.multiplayercompatibility'))
 const multiplayerCompat = computed(() => modData.value?.multiplayer_compat || null)
 const showMultiplayerCompatBadge = computed(() => !!multiplayerCompat.value?.enabled)
 const multiplayerCompatEffective = computed(() => (
@@ -675,12 +711,9 @@ const handleContextMenu = async (event) => {
     return mod?.path_hash && !mod.disabled
   })
   const selectedDisabledHashes = [...new Set(modStore.selectedMods.filter(mod => mod?.disabled && mod.path_hash).map(mod => mod.path_hash))]
-  const localizeSummary = modStore.resolveLocalizeCandidates(modStore.selectedMods, 'workshop')
-  const selectedLocalizeCandidates = localizeSummary.candidates
-  const selectedCoexistWorkshopCount = localizeSummary.existingCount
-  const localizeMenuLabel = localizeSummary.actionTitle
-  const localizeMenuIcon = selectedCoexistWorkshopCount > 0 ? RefreshCw : Copy
-  const localizeCandidateCountStr = countSuffix(selectedLocalizeCandidates.length)
+  const localizeRows = [...modStore.selectedMods]
+  const localizeSummary = modStore.resolveLocalizeCandidates(localizeRows)
+  const localizeMenuLabel = t('coexistAction.create', '本地化共存（仅补缺）') + ' · ' + localizeSummary.createCount
   const inActive = props.activeRow
   const sourcePlan = inActive ? modStore.selectedActiveSourcePlan : modStore.sourcePlanFor(selectedIds)
   const sourceIds = [...sourcePlan.swap]
@@ -736,7 +769,8 @@ const handleContextMenu = async (event) => {
   const impactIds = props.activeRow ? modStore.activeIds.filter(id=>picked.has(normalizePackageToken(id))) : []
   const commnMenuItems = [
     ...conflictMenuItems(),
-    ...(inActive ? [sourceMenu] : []),
+    ...(inActive ? [sourceMenu, {label:t('versionLocks.title','版本锁定') + countSuffix(selectedIds.length), icon:Lock,
+      action:()=>{ modStore.versionScope=[...selectedIds] }}] : []),
     ...(impactIds.length ? [{label:t('desk.move','移到指定 Mod 之前或之后…'), icon: ChevronsUp, disabled: modStore.activeLocked,
       action:()=>{ desk.dialog={ mode:'move', ids:impactIds } }}] : []),
     ...(singleSelectedMod?.coexist_workshop_variant || singleSelectedMod?.local_versions?.length || modStore.canSwitchCoexistenceSource(props.item_id)
@@ -818,10 +852,11 @@ const handleContextMenu = async (event) => {
   const fileMenuItems = [
     { divider: true },
     { commandId: 'mods.openSelectedFolder', args: { modId: props.item_id }, labelOverride: t('common.action.open_folder', '打开文件夹'), icon: FolderInput },
-    selectedIds.length > 1
-      ? { commandId: 'mods.localizeSelectedWorkshop', args: { modIds: [...selectedIds] }, labelOverride: localizeMenuLabel + localizeCandidateCountStr, icon: localizeMenuIcon, disabled: !selectedLocalizeCandidates.length }
-      : { label: localizeMenuLabel + localizeCandidateCountStr, icon: localizeMenuIcon, disabled: !selectedLocalizeCandidates.length,
-        action: () => modStore.localizeMods(localizeSummary.pathHashes, 'workshop', { existingCount: selectedCoexistWorkshopCount }) },
+    { commandId: 'mods.localizeSelectedWorkshop', args: { modIds: [...selectedIds] },
+      labelOverride: localizeMenuLabel, icon: Copy, disabled: !localizeSummary.createCount },
+    { label: t('coexistAction.update', '从 Steam 更新本地') + ' · ' + localizeSummary.updateHashes.length,
+      icon: RefreshCw, hidden: !localizeSummary.existingCount, disabled: !localizeSummary.updateHashes.length || modStore.activeLocked,
+      action: () => modStore.localizeMods(localizeRows, 'workshop', true) },
     ...(!inActive ? [sourceMenu] : []),
     { commandId: 'mods.disableSelectedFiles', args: { modIds: selectedDisableIds }, labelOverride: t('menu.mod_item.disable_files', '禁用') + countSuffix(selectedDisableIds.length), icon: Lock, level: 'warn', hidden: !selectedDisableIds.length },
     { label: t('menu.disabled_mod_list.restore', '解除禁用{countText}', { countText: countSuffix(selectedDisabledHashes.length) }), icon: LockOpen, level: 'success', hidden: !selectedDisabledHashes.length,

@@ -43,6 +43,7 @@ from backend.utils.logger import logger
 from backend.settings import BASE_RESOURCE_DIR, CACHE_DIR, HOME_DIR, TOOLS_DIR, settings
 from backend.i18n.messages import tr
 from backend.managers.mgr_network import network_mgr
+from backend.managers.workshop_subscriptions import annotate as annotate_subscriptions, history_for
 from backend.managers.steam_channel import steam_channel
 from backend.managers.mod_trash import mod_trash, path_key as trash_path_key
 from backend.utils.event_bus import EventBus
@@ -3360,6 +3361,13 @@ class SteamManager:
             
         return None
 
+    def workshop_subscription_times(self) -> dict:
+        """Lightweight desktop Steam history, independent of SteamCMD, ACF and the network."""
+        if not getattr(self, 'steam_dir', None):
+            return {}
+        path = Path(self.steam_dir) / 'logs' / 'workshop_log.txt'
+        return history_for(path, CACHE_DIR).read()
+
     def parse_workshop_log(self, log_path: str|Path|None=None, target_appid: str=RIMWORLD_STEAM_APP_ID_STR) -> dict:
         """
         解析 Steam workshop_log.txt，提取指定 AppID 的模组操作历史。
@@ -3531,7 +3539,8 @@ class SteamManager:
         log_mtime = os.path.getmtime(log_path) if log_path and os.path.exists(log_path) else 0
         acf_mtime = os.path.getmtime(acf_path) if acf_path and os.path.exists(acf_path) else 0
         # 命中缓存，直接返回内存数据 (0 开销！)
-        if self._cached_ws_map is not None and \
+        dates = self.workshop_subscription_times()
+        if self._cached_ws_map is not None and dates is getattr(self, '_cached_ws_dates', None) and \
            log_mtime == self._last_ws_log_mtime and \
            acf_mtime == self._last_ws_acf_mtime: return self._cached_ws_map
         # 只有文件真变了，才去跑耗时的正则和 JSON 解析
@@ -3539,7 +3548,10 @@ class SteamManager:
         acf_json = self.get_acf_json()
         acf_data = self.parse_acf_data(acf_json)
         
-        self._cached_ws_map = self._merge_acf_and_log(acf_data, log_data)
+        merged = self._merge_acf_and_log(acf_data, log_data)
+        annotate_subscriptions(merged.values(), dates)
+        self._cached_ws_map = merged
+        self._cached_ws_dates = dates
         self._last_ws_log_mtime = log_mtime
         self._last_ws_acf_mtime = acf_mtime
         

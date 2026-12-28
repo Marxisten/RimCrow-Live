@@ -3,6 +3,7 @@ import { useQuickDesk } from '../stores/quickDesk.js'
 import { ISSUE_TYPE } from '../../../shared/lib/constants'
 import { t } from '../../../shared/i18n.js'
 import { orderInactiveNames } from './naturalName.js'
+import { compareTimes, subscriptionTime } from '../lib/subscriptionTime.js'
 
 export function useModListQuery({
   props,
@@ -24,6 +25,13 @@ export function useModListQuery({
   const isSimpleView = ref(takeSavedSimpleView()) // 是否简单视图
   const isSortAsc = ref(true)   // 是否升序排序
   const sortMode = ref('default')  // 排序模式
+  const activationView = computed(() => props.listId === 'active' && sortMode.value === 'last_active_time')
+  const subscriptionView = computed(() => sortMode.value === 'time_subscribed')
+  const newestFirst = mode => mode === 'time_subscribed' || (props.listId === 'active' && mode === 'last_active_time')
+  watch(sortMode, (mode, previous) => {
+    if (newestFirst(mode)) isSortAsc.value = false
+    else if (newestFirst(previous)) isSortAsc.value = true
+  }, { flush: 'sync' })
   const inactive = props.listId === 'inactive'
   const inactiveNameSort = computed(() => inactive && ['series', 'name', 'original_name'].includes(sortMode.value))
   if (inactive) {
@@ -32,12 +40,12 @@ export function useModListQuery({
     watch(storageKey, key => {
       let saved
       try { saved = JSON.parse(globalThis.localStorage?.getItem(key) || 'null') } catch { /* 本地存储不可用 */ }
-      sortMode.value = ['series', 'name', 'original_name', 'default'].includes(saved?.mode)
+      sortMode.value = ['series', 'name', 'original_name', 'default', 'time_subscribed'].includes(saved?.mode)
         ? saved.mode : appStore.settings.ui?.enable_inactive_section_collapse ? 'default' : 'series'
-      isSortAsc.value = saved?.ascending !== false
+      isSortAsc.value = saved?.ascending ?? !subscriptionView.value
     }, { immediate: true })
     watch([sortMode, isSortAsc], ([mode, ascending]) => {
-      if (!inactiveNameSort.value && mode !== 'default') return
+      if (!inactiveNameSort.value && !subscriptionView.value && mode !== 'default') return
       try { globalThis.localStorage?.setItem(storageKey.value, JSON.stringify({ mode, ascending })) } catch { /* 只在本次会话生效 */ }
     })
   }
@@ -98,9 +106,12 @@ export function useModListQuery({
     original_name: t('ui.mod_list.sort.original_name', '原名'),
     package_id: t('common.field.package_id', '包名'),
     author: t('common.field.author', '作者'),
-    last_active_time: t('ui.mod_list.sort.last_active_time', '启用时间'),
+    last_active_time: props.listId === 'active'
+      ? t('ui.mod_list.sort.recent_active', '最近启用')
+      : t('ui.mod_list.sort.last_active_time', '启用时间'),
     last_moved_time: t('ui.mod_list.sort.last_moved_time', '移动时间'),
-    file_create_time: t('ui.mod_list.sort.file_create_time', '创建时间'),
+    time_subscribed: t('ui.mod_list.sort.time_subscribed', '订阅时间'),
+    file_create_time: t('ui.mod_list.sort.file_create_time', '文件创建时间'),
     file_modify_time: t('ui.mod_list.sort.file_modify_time', '修改时间'),
     file_size: t('ui.mod_list.sort.file_size', '文件大小'),
     xml_file_count: t('ui.mod_list.sort.xml_file_count', 'XML数量'),
@@ -120,12 +131,12 @@ export function useModListQuery({
     {
       key: 'time',
       label: t('ui.mod_list.sort.group.time', '时间'),
-      items: ['last_active_time', 'last_moved_time', 'file_create_time', 'file_modify_time'],
+      items: ['time_subscribed', 'last_active_time', 'last_moved_time', 'file_modify_time'],
     },
     {
       key: 'file',
       label: t('ui.mod_list.sort.group.file', '文件'),
-      items: ['file_size', 'xml_file_count', 'def_file_count', 'patch_file_count', 'language_xml_file_count', 'texture_file_count', 'audio_file_count', 'assembly_file_count'],
+      items: ['file_create_time', 'file_size', 'xml_file_count', 'def_file_count', 'patch_file_count', 'language_xml_file_count', 'texture_file_count', 'audio_file_count', 'assembly_file_count'],
     },
   ])
 
@@ -269,6 +280,8 @@ export function useModListQuery({
     }
     let text = t('tooltip.mod_list.sort.by_mode', '按{mode}排序', { mode: SORT_MODE_MAP.value[sortMode.value] || SORT_MODE_MAP.value.default })
     text += isSortAsc.value ? t('tooltip.mod_list.sort.asc', '（升序）') : t('tooltip.mod_list.sort.desc', '（降序）')
+    if (activationView.value) text += '\n' + t('tooltip.mod_list.sort.activation', '仅改变显示顺序，左侧数字仍是加载序号。同批按加载顺序排列，时间未知的排在最后。')
+    if (subscriptionView.value) text += '\n' + t('tooltip.mod_list.sort.subscription', '按 Steam 订阅时间显示，不改变加载顺序。≈ 表示首次检测到订阅的时间，未知时间排在最后。')
     text += '\n' + t('tooltip.mod_list.visual_only', '__筛选和排序只供视觉检阅，^^不影响实际顺序^^，\n并且此状态下^^禁止拖拽排序或插入^^__')
     text += '\n\n' + t('tooltip.mod_list.sort.clear', '__[[(点击恢复默认排序)]]__')
     return text
@@ -351,6 +364,12 @@ export function useModListQuery({
     if (inactiveNameSort.value) {
       return orderInactiveNames(list, id => modStore.takeModById(id), sortMode.value, isSortAsc.value)
     }
+    if (activationView.value || subscriptionView.value) {
+      const field = subscriptionView.value ? subscriptionTime : mod => Number(mod?.last_active_time) || 0
+      const times = new Map(list.map(id => [id, field(modStore.takeModById(id))]))
+      const ascending = isSortAsc.value
+      return list.sort((a, b) => compareTimes(times.get(a), times.get(b), ascending))
+    }
     if (sortMode.value !== 'default') {
       list.sort((a, b) => {
         const mA = modStore.takeModById(a)
@@ -365,6 +384,7 @@ export function useModListQuery({
   })
 
   const sortIcon = computed(() => {
+    if (activationView.value && isSortAsc.value) return t('ui.mod_list.sort.earliest_active', '最早启用')
     if (inactiveNameSort.value) {
       const label = sortMode.value === 'series' ? t('ui.mod_list.sort.series_short', '系列') : sortMode.value === 'name' ? t('common.field.name', '名称') : t('ui.mod_list.sort.original_name', '原名')
       return label + (isSortAsc.value ? ' A–Z' : ' Z–A')
@@ -478,6 +498,8 @@ export function useModListQuery({
     isSortAsc,
     sortMode,
     inactiveNameSort,
+    activationView,
+    subscriptionView,
     searchQuery,
     searchLogic,
     searchResults,

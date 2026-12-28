@@ -516,3 +516,24 @@ def test_impossible_legacy_checkpoint_cannot_mark_fields_finished(library, mod):
     assert result["state"] == "ready" and all(result["steps"].values())
     assert result["translation"] == complete()["translation"]
     ask.assert_called_once_with(mod["description"])
+
+
+def test_identical_workshop_text_reuses_link_checks_without_sharing_physical_reviews(tmp_path, monkeypatch):
+    from backend.ai import mod_briefs
+    first = dict(path_hash="self", package_id="sample", workshop_id="99881234", name="demo")
+    second = dict(first, path_hash="online")
+    details = {"99881234": {"description":"Sample-99881234 https://steamcommunity.com/sharedfiles/filedetails/?id=893275674"}}
+    calls = []
+    extract = mod_briefs.extract_links
+    def record(text, wid):
+        calls.append(wid)
+        return extract(text, wid)
+    monkeypatch.setattr(mod_briefs,'extract_links',record)
+    library = mod_briefs.BriefLibrary(tmp_path / "briefs.db")
+    library.attach([first, second], details)
+    assert len(calls) == 1
+    assert first["ai_brief"] is not second["ai_brief"]
+    assert first['brief_has_links'] and second['brief_has_links']
+    details["99881234"]["description"] = "No workshop link"
+    library.attach([first], details)
+    assert not first['brief_has_links'] and second['brief_has_links']

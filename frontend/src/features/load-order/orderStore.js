@@ -423,7 +423,7 @@ export const useOrderStore = defineStore('order', () => {
         modStore.updateInactiveIds()
         // 保存始终写当前环境；这里仅刷新当前正在查看的备份列表，不强行切换筛选环境。
         getBackups(backupProfileId.value || appStore.settings.current_profile_id || null)
-        modStore.updateModTime() // 更新Mod最后操作时间
+        await modStore.updateModTime() // 保存结束前等待操作时间写入，避免紧随其后的扫描读取旧值
         return same(snapshot,modStore.activeIds) && profile===appStore.settings.current_profile_id
       }
     } finally {

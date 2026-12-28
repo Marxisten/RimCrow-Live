@@ -408,3 +408,20 @@ def test_json_log_context_drops_raw_error_fields():
     assert payload["extra_context"] == {"task_id": "task-1", "nested": {"url": "https://example.test"}}
     assert "SECRET_RAW_ERROR" not in json.dumps(payload, ensure_ascii=False)
     assert "SECRET_FALLBACK_ERROR" not in json.dumps(payload, ensure_ascii=False)
+
+
+def test_success_copies_large_plain_payload_once_and_preserves_conversion(monkeypatch):
+    from datetime import date
+    from backend import api
+    class Report:
+        def to_dict(self):
+            return {"names": ("x", date(2025, 1, 2)), "nested": [None, False, 1]}
+    def no_extra_deep_copy(*args):
+        raise AssertionError("serialized data must not be copied twice")
+    monkeypatch.setattr(api, "asdict", no_extra_deep_copy, raising=False)
+    data = {1: [{"mod": Report()}]}
+    response = api.ApiResponse.success(data, message="ok")
+    assert response == {"status":"success","message":"ok","data":{"1":[{"mod":{
+        "names":["x", "2025-01-02"],"nested":[None,False,1]}}]}}
+    data[1].clear()
+    assert len(response["data"]["1"]) == 1

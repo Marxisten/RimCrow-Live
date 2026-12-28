@@ -602,7 +602,7 @@ class LoadOrderManager:
         tree = etree.ElementTree(root)
         self._write_xml_tree_atomically(tree, write_path)
 
-    def _write_rml_file(self, write_path: str, entries: list[dict], *, keep_inactive=()):
+    def _write_rml_file(self, write_path: str, entries: list[dict], *, keep_inactive=(), version_locks=None):
         """
         写出 RimWorld 原生 `.rml` 列表。
 
@@ -638,6 +638,10 @@ class LoadOrderManager:
             etree.SubElement(ids_node, "li").text = package_id
             etree.SubElement(names_node, "li").text = display_name
 
+        if version_locks:
+            pins = etree.SubElement(root, "rimCrowVersionLocks")
+            for key in sorted(version_locks):
+                etree.SubElement(pins, "li", **version_locks[key])
         if keep_inactive:
             choices = etree.SubElement(root, "rimCrowKeepInactive")
             for pid in sorted(keep_inactive):

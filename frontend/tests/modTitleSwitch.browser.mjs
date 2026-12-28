@@ -60,7 +60,8 @@ mods.selectMods(['a'],'a')
 window.jobs=useBriefStore()
 window.titles=useTitleStore()
 window.engine=useSearchStore()
-useConfirmStore().confirmAction=async()=>true
+window.confirmations=[]
+useConfirmStore().confirmAction=async(_,message)=>{ confirmations.push(message);return !window.cancelRun }
 app.mount('#app')
 window.ready=true
 `
@@ -171,6 +172,60 @@ try{
   console.log('PASS separate Steam selection and next title batch after transient error')
   assert.deepEqual(errors,[])
   console.log('PASS isolated batch, retry-only, and independent title and description switches')
+
+  await page.evaluate(() => {
+    window.rejectTitle = true
+    window.rejectBrief = true
+    window.cancelRun = true
+    window.requests = []
+    window.confirmations = []
+    delete mods.allModsMap.get('e').coexist_workshop_variant
+    for (const m of mods.allModsMap.values()) {
+      m.title_zh = '其余标题'
+      m.ai_brief = {state:'ready', translation:'已翻译', steps:{translation:true,conflicts:true,related:true}}
+    }
+    const a = mods.allModsMap.get('a')
+    a.title_zh = ''
+    a.previous_title_zh = '建筑菜单图标扩展'
+    a.ai_brief = {state:'updated', previous_translation:'在建筑菜单中添加可选图标。', source:'steam',
+      source_text:'Latest English description.', steps:{translation:false,conflicts:false,related:false}}
+    mods.allModsMap.get('b').ai_brief.updated = true
+    mods.selectMods(['a'], 'a')
+    titles.setChinese(true)
+    jobs.audit = null
+  })
+  await page.locator('[data-title-previous]').waitFor()
+  assert.equal(await text('[data-mod-original-title]'), original)
+  assert.equal(await text('[data-mod-subtitle]'), '建筑菜单图标扩展')
+  assert.ok((await titles('active')).includes('建筑菜单图标扩展'))
+  assert.equal(await text('#active [data-brief-updated]'),'旧译')
+  assert.equal(await text('[data-brief-translation]'),'在建筑菜单中添加可选图标。')
+  assert.match(await text('[data-brief-previous]'),/待更新/)
+  if(process.env.RIMCROW_PREVIOUS_PREVIEW) await page.screenshot({path:process.env.RIMCROW_PREVIOUS_PREVIEW})
+  await page.getByText('查看原文',{exact:true}).click()
+  assert.equal(await text('[data-brief-translation]'),'Latest English description.')
+  await page.getByText('查看旧译',{exact:true}).click()
+  await page.click('[data-brief-scope=all]')
+  await page.waitForFunction(()=>confirmations.length>0&&!jobs.busy)
+  assert.match(await page.evaluate(()=>confirmations.at(-1)),/1 个标题、1 份简介待更新.*1 份简介原文未变/)
+  assert.deepEqual(await page.evaluate(()=>requests),[])
+  await page.evaluate(async()=>{ window.cancelRun=false;await jobs.run('all') })
+  assert.equal(await text('[data-mod-subtitle]'),'建筑菜单图标扩展')
+  assert.equal(await text('[data-brief-translation]'),'在建筑菜单中添加可选图标。')
+  assert.match(await text('[data-previous-summary]'),/标题 1 → 1.*简介 1 → 1/)
+  await page.evaluate(async()=>{ window.rejectBrief=false;await jobs.run('all') })
+  assert.equal(await text('[data-mod-subtitle]'),'建筑菜单图标扩展')
+  assert.equal(await text('[data-brief-translation]'),'单独的简介')
+  assert.match(await text('[data-previous-summary]'),/标题 1 → 1.*简介 1 → 0/)
+  assert.equal(await page.locator('[data-brief-previous]').count(),0)
+  await page.evaluate(async()=>{ window.rejectTitle=false;window.requests=[];await jobs.run('all') })
+  assert.deepEqual(await page.evaluate(()=>requests),[['title',[original]]])
+  assert.equal(await text('[data-mod-subtitle]'),'新译名')
+  assert.match(await text('[data-previous-summary]'),/标题 1 → 0.*简介 0 → 0/)
+  assert.equal(await page.locator('[data-title-previous], [data-brief-updated]').count(),0)
+  assert.deepEqual(await order(),start)
+  assert.deepEqual(errors,[])
+  console.log('PASS updated original, previous translation, cancellation, failed retry and independent refresh counts')
 }finally{
   await browser?.close()
   await server.close()

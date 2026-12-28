@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import reduce
 import json
@@ -35,6 +36,7 @@ from backend.utils.event_bus import EventBus
 from backend.utils.logger import logger
 from backend.utils.tools import (
     current_ms,
+    is_copy_stage,
     is_hex_color,
     normalize_hex_color,
     normalize_dir_root_for_compare,
@@ -43,7 +45,8 @@ from backend.utils.tools import (
 )
 
 
-_MOD_ASSET_UPSERT_EXCLUDED_FIELDS = {"path_hash"}
+# 扫描只刷新资产。启用和移动时间来自用户的清单操作，不能被扫描结果的默认零值覆盖。
+_MOD_ASSET_UPSERT_EXCLUDED_FIELDS = {"path_hash", "last_active_time", "last_moved_time"}
 
 
 def _present_asset_condition():
@@ -1430,25 +1433,31 @@ class ModMaintenanceDAO:
         这里不强行检查 About.xml.disabled，只要目录还在就保留，
         因为 shadow 只是一个“曾被遮蔽副本”的展示辅助信息，不应过度严格。
         """
-        cleaned_count = 0
-        mods_with_shadows = ModAsset.select().where(cast(Any, ModAsset.shadow_paths).is_null(False))
-
+        # Do not hydrate XML/brief data or keep a read transaction across filesystem checks.
+        raw_paths = ModAsset.shadow_paths.cast("TEXT").converter(False)
+        candidates = ModAsset.select(ModAsset.path_hash, raw_paths).where(
+            ModAsset.shadow_paths.is_null(False) & (raw_paths != "[]")
+        ).tuples()
+        changes = []
+        for path_hash, raw in candidates:
+            paths = ModAsset.shadow_paths.python_value(raw)
+            if not paths or not isinstance(paths, list):
+                continue
+            valid = [path for path in paths if path and os.path.exists(path)]
+            if len(valid) != len(paths):
+                changes.append((path_hash, raw, len(paths), valid))
+        if not changes:
+            return 0
+        cleaned = 0
         with db.atomic():
-            for mod in mods_with_shadows:
-                current_paths = mod.shadow_paths
-                if not current_paths or not isinstance(current_paths, list):
-                    continue
-
-                valid_paths = [path for path in current_paths if path and os.path.exists(path)]
-                if len(valid_paths) == len(current_paths):
-                    continue
-
-                cleaned_count += len(current_paths) - len(valid_paths)
-                mod.shadow_paths = valid_paths
-                mod.save()
-                logger.debug("清理失效禁用副本路径: package_id=%s removed=%s", mod.package_id, len(current_paths) - len(valid_paths))
-
-        return cleaned_count
+            for path_hash, old, count, valid in changes:
+                # A concurrent scan may have replaced these paths in the meantime.
+                updated = ModAsset.update(shadow_paths=valid).where(
+                    (ModAsset.path_hash == path_hash) & (raw_paths == old)
+                ).execute()
+                if updated:
+                    cleaned += count - len(valid)
+        return cleaned
 
     @staticmethod
     def find_missing_mods(delete: bool = False, subscribed_workshop_ids: Iterable[str] | None = None):
@@ -1470,11 +1479,21 @@ class ModMaintenanceDAO:
         }
 
         query = ModAsset.select(ModAsset.path_hash, ModAsset.path, ModAsset.state, ModAsset.store, ModAsset.workshop_id).dicts()
-        for asset in query:
+        assets = list(query)
+
+        def valid_folder(asset):
             path = str(asset.get("path") or "").strip()
+            return not is_copy_stage(os.path.basename(path)) and _mod_dir_exists(path)
+
+        if len(assets) >= 256:
+            # Bounded parallel metadata reads only. Workers never touch the database.
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="about-check") as pool:
+                present = list(pool.map(valid_folder, assets))
+        else:
+            present = map(valid_folder, assets)
+        for asset, has_valid_mod in zip(assets, present):
             state = str(asset.get("state") or MOD_ASSET_STATE_PRESENT).strip().lower()
             path_hash = asset["path_hash"]
-            has_valid_mod = _mod_dir_exists(path)
             if has_valid_mod:
                 if state in {MOD_ASSET_STATE_MISSING, MOD_ASSET_STATE_DELETED}:
                     restored_mods.append(path_hash)
@@ -1492,14 +1511,18 @@ class ModMaintenanceDAO:
                     deleted_update_mods.append(path_hash)
 
         total_invalid_mods = missing_mods + deleted_mods
-        if not total_invalid_mods and not restored_mods:
-            return {"missing_mods": missing_mods, "deleted_mods": deleted_mods, "restored_mods": restored_mods}
+        removed = len(total_invalid_mods) if delete else len(missing_update_mods) + len(deleted_update_mods)
+        result = {"missing_mods": missing_mods, "deleted_mods": deleted_mods,
+                  "restored_mods": restored_mods, "removed_count": removed}
+        if not removed and not restored_mods:
+            return result
 
         with db.atomic():
+            now = current_ms()
             if delete:
-                ModAsset.delete().where(cast(Any, ModAsset.path_hash).in_(total_invalid_mods)).execute()
+                if total_invalid_mods:
+                    ModAsset.delete().where(cast(Any, ModAsset.path_hash).in_(total_invalid_mods)).execute()
             else:
-                now = current_ms()
                 if missing_update_mods:
                     ModAsset.update(
                         state=MOD_ASSET_STATE_MISSING,
@@ -1512,13 +1535,13 @@ class ModMaintenanceDAO:
                         last_scanned_at=now,
                         file_modify_time=now,
                     ).where(cast(Any, ModAsset.path_hash).in_(deleted_update_mods)).execute()
-                if restored_mods:
-                    ModAsset.update(
-                        state=MOD_ASSET_STATE_PRESENT,
-                        last_scanned_at=now,
-                    ).where(cast(Any, ModAsset.path_hash).in_(restored_mods)).execute()
+            if restored_mods:
+                ModAsset.update(
+                    state=MOD_ASSET_STATE_PRESENT,
+                    last_scanned_at=now,
+                ).where(cast(Any, ModAsset.path_hash).in_(restored_mods)).execute()
 
-        return {"missing_mods": missing_mods, "deleted_mods": deleted_mods, "restored_mods": restored_mods}
+        return result
 
     @staticmethod
     def clean_orphaned_data():

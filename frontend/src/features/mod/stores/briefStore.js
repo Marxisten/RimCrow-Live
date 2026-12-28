@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, toRaw } from 'vue'
 import { useProfileStore } from '../../profiles/profileStore'
 import { briefRunStats, planBriefStages } from '../lib/briefWorkflow.js'
 import { defineStore } from 'pinia'
@@ -10,7 +10,7 @@ import { missingModTitles } from '../lib/modTitles.js'
 import { useTitleStore } from './titleStore'
 import { useLocalizationStore } from './localizationStore'
 import { useModStore } from './modStore'
-import { briefSnapshot, buildBriefIndex, canReadBrief, compareBriefSnapshots, needsRelationsOnly, planBriefRun } from '../lib/briefInventory.js'
+import { briefSnapshot, buildBriefIndex, canReadBrief, compareBriefSnapshots, needsRelationsOnly, planBriefRun, previousTranslations } from '../lib/briefInventory.js'
 
 // Keep deliberate rechecks distinct from ordinary pending IDs across stop/restart.
 // Physical asset IDs are hashes, so the prefix cannot collide with an actual asset.
@@ -53,7 +53,78 @@ export const useBriefStore = defineStore('modBriefs', () => {
   function lookup(mod) {
     return asset(mod)?.ai_brief || mod?.ai_brief || {}
   }
+  // Count against the physical inventory, without tracking every detail of 4,000
+  // assets inside a selection-dependent component. Only status changes affect counts.
+  const statusVersion = ref(0)
+  const libraryState = ref('ready')
+  let libraryGeneration = 0
+  async function hydrateLibrary(pending = true) {
+    const generation = ++libraryGeneration
+    const profile = profileId.value
+    const inventoryMap = mods.allModsMap
+    const current = () => generation === libraryGeneration && profile === profileId.value &&
+      inventoryMap === mods.allModsMap
+    if (!pending || !profile) {
+      libraryState.value = 'ready'
+      return
+    }
+    libraryState.value = 'loading'
+    try {
+      // Yield first paint. Do not trigger a second inventory render for every
+      // physical copy or accidentally replace the active source / unsaved order.
+      await new Promise(resolve => window.setTimeout(resolve, 60))
+      if (!current()) return
+      const res = await window.pywebview.api.get_mod_list_library(profile)
+      if (!current()) return
+      if (res?.status !== 'success' || !res.data) throw new Error('library unavailable')
+      let count = 0
+      for (const base of inventoryMap.values()) {
+        for (const asset of [base, base.coexist_workshop_variant]) {
+          if (!asset?.path_hash) continue
+          const fields = res.data[asset.path_hash]
+          if (!fields || asset.ai_brief || runningIds.value.has(asset.path_hash)) continue
+          Object.assign(asset, fields)
+        }
+        if (++count % 240 === 0) {
+          await new Promise(resolve => window.setTimeout(resolve, 0))
+          if (!current()) return
+        }
+      }
+      statusVersion.value++
+      libraryState.value = 'ready'
+    } catch (error) {
+      if (!current()) return
+      libraryState.value = 'failed'
+      console.warn('读取本地简介缓存失败', error)
+    }
+  }
+  function publishBrief(row, next) {
+    const previous = row.ai_brief
+    row.ai_brief = next
+    if (previous?.state !== next?.state || previous?.recheck_failed !== next?.recheck_failed ||
+        previous?.failure_reason !== next?.failure_reason) statusVersion.value++
+  }
+  const overview = computed(() => {
+    void statusVersion.value
+    void mods.dataVersion
+    void mods.allModsMap.size
+    const problems = []
+    let available = 0
+    for (const base of toRaw(mods.allModsMap).values()) {
+      for (const row of [base, base.coexist_workshop_variant]) {
+        if (!canReadBrief(row)) continue
+        available++
+        const brief = row.ai_brief
+        if (brief?.state === 'partial' || brief?.state === 'empty' || brief?.recheck_failed) {
+          const token = row === base ? base.package_id : base.package_id + '_steam'
+          problems.push(mods.takeModById(token))
+        }
+      }
+    }
+    return { problems, available }
+  })
   const loadingLinks = ref(new Set())
+  const checkedLinks = new WeakMap()
   async function fetchLinks(mod, refresh = false) {
     const target = asset(mod)
     const key = mod?.path_hash
@@ -61,15 +132,24 @@ export const useBriefStore = defineStore('modBriefs', () => {
         || runningIds.value.has(key) || queuedIds.value.has(key)) return
     const before = target.ai_brief
     const profile = profileId.value
+    const cached = checkedLinks.get(target)
+    if (!refresh && cached?.profile === profile && cached?.brief === before && cached?.until > Date.now()) return
     loadingLinks.value.add(key)
     try {
       const res = await window.pywebview.api.mod_brief_links(key, profile, refresh)
       if (res?.status !== 'success') throw new Error('Steam')
       if (profileId.value !== profile || target !== asset(mod) || target.ai_brief !== before || runningIds.value.has(key)) return
-      target.ai_brief = { ...before, ...res.data }
+      const delta = res.data || {}
+      if (Object.keys(delta).some(field => before?.[field] !== delta[field] &&
+          JSON.stringify(before?.[field]) !== JSON.stringify(delta[field]))) {
+        publishBrief(target, { ...before, ...delta })
+      }
+      const retrySoon = target.ai_brief?.links_pending || target.ai_brief?.links?.incomplete
+      checkedLinks.set(target, { profile, brief: target.ai_brief, until: Date.now() + (retrySoon ? 30000 : 300000) })
     } catch {
-      if (target === asset(mod) && target.ai_brief === before) {
-        target.ai_brief = { ...before, links: { ...before?.links, incomplete: true }, links_pending:true }
+      if (profileId.value === profile && target === asset(mod) && target.ai_brief === before && !runningIds.value.has(key)) {
+        publishBrief(target, { ...before, links: { ...before?.links, incomplete: true }, links_pending:true })
+        checkedLinks.set(target, { profile, brief: target.ai_brief, until: Date.now() + 15000 })
       }
     } finally {
       loadingLinks.value.delete(key)
@@ -145,6 +225,7 @@ export const useBriefStore = defineStore('modBriefs', () => {
     return run(scope, mod, true)
   }
   async function run(scope, mod, manualReview = false) {
+    if (libraryState.value !== 'ready') return
     if (busy.value) {
       // A manual addition shares the existing queue, backoff, progress and stop control.
       if (enqueue && !stopping.value && !pauseReason.value) {
@@ -202,7 +283,8 @@ export const useBriefStore = defineStore('modBriefs', () => {
     const { queue, cold } = plan
     let skipped = plan.skipped
     const titleQueue = retry ? [] : titles.plan(candidates.filter(canReadBrief))
-    if (!languageJobs.length && !queue.length && titleQueue.length) return titles.translate(null, candidates.filter(canReadBrief))
+    if (scope !== 'all' && !languageJobs.length && !queue.length && titleQueue.length) return titles.translate(null, candidates.filter(canReadBrief))
+    const previous = scope === 'all' ? previousTranslations(candidates, lookup) : null
     let titleRun = null
     const before = briefSnapshot(candidates, lookup)
     const completed = new Set()
@@ -237,14 +319,17 @@ export const useBriefStore = defineStore('modBriefs', () => {
       })
     }
     try {
-      if ((queue.length || languageJobs.length) && scope !== 'single') {
+      if ((queue.length || languageJobs.length || titleQueue.length) && scope !== 'single') {
+        const previousHint = previous && (previous.titles || previous.briefs || previous.reused)
+          ? '\n' + t('ui.brief.previous_plan', '有 {titles} 个标题、{briefs} 份简介待更新，新译成功前保留旧译。另有 {reused} 份简介原文未变，沿用译文。', previous)
+          : ''
         const languageHint = plannedLinks.size ? '\n' + t('ui.localization.cost',
           '另检查 {n} 对汉化关联。仅发送候选双方的名称、包名、简介片段和匹配线索。', { n: plannedLinks.size }) : ''
         const titleHint = titleQueue.length ? '\n' + t('ui.titles.with_brief', '同时补译 {count} 个中文标题，分别保存结果。', {count: titleQueue.length}) : ''
         const recheckHint = rechecks.size ? '\n' + t('ui.brief.review_cost',
           '其中 {n} 项已完成，将重新检查冲突与关联，原文未变时保留中文译文。', {n: rechecks.size}) : ''
         const accepted = await confirm.confirmAction(label, t('ui.brief.cost',
-          '优先检查已启用的风险项。约 {review} 份只需检查关系，{translate} 份需要翻译和检查。已跳过 {skip} 份。部分短简介将合并处理，可能产生模型费用。', { review: reviewCount, translate: queue.length - reviewCount, skip: skipped }) + recheckHint + languageHint + titleHint,
+          '优先检查已启用的风险项。约 {review} 份只需检查关系，{translate} 份需要翻译和检查。已跳过 {skip} 份。部分短简介将合并处理，可能产生模型费用。', { review: reviewCount, translate: queue.length - reviewCount, skip: skipped }) + previousHint + recheckHint + languageHint + titleHint,
           { type: 'info', confirmText: rechecks.size ? t('ui.brief.review_start', '开始复核') : t('ui.brief.start', '开始翻译') })
         if (!accepted) return
       }
@@ -278,8 +363,9 @@ export const useBriefStore = defineStore('modBriefs', () => {
       const recordResult = (item, target, response) => {
         const latest = asset(item)
         const save = data => {
-          if (latest && target && target.local_version_id === latest.local_version_id && target.file_modify_time === latest.file_modify_time) {
-            latest.ai_brief = data
+          if (latest && target && target.local_version_id === latest.local_version_id && target.file_modify_time === latest.file_modify_time
+              && target.brief_revision === latest.brief_revision) {
+            publishBrief(latest, data)
           }
         }
         const data = response?.data
@@ -306,7 +392,10 @@ export const useBriefStore = defineStore('modBriefs', () => {
             save({ ...target?.ai_brief, recheck_failed: true, failure_reason: reason,
               failure_http: data?.failure_http, failure_ms: data?.failure_ms })
           } else {
-            save({ ...target?.ai_brief, failure_http: undefined, failure_ms: undefined, ...data, state: 'partial', failure_reason: reason })
+            // A new per-field checkpoint supersedes the entire old result. Transport errors
+            // have no checkpoint, so leave the last displayed text and its flags in place.
+            const base = data?.steps ? {} : target?.ai_brief
+            save({ ...base, failure_http: undefined, failure_ms: undefined, ...data, state: 'partial', failure_reason: reason })
           }
           if (['config', 'auth', 'quota', 'model', 'disconnected'].includes(reason)) {
             pauseReason.value ||= reason
@@ -456,9 +545,9 @@ export const useBriefStore = defineStore('modBriefs', () => {
           await Promise.all(workers)
         } while (workers.size || (!halted() && hasWork()))
       }
-      if (!stages.length && languageJobs.length) {
+      if (!stages.length && (languageJobs.length || titleBatches.length)) {
         groups.push(...titleBatches)
-        await drain(groups.length, 'language')
+        await drain(groups.length, languageJobs.length ? 'language' : 'titles')
       }
       for (const stage of stages) {
         if (halted()) break
@@ -486,6 +575,7 @@ export const useBriefStore = defineStore('modBriefs', () => {
       }
       audit.value = {
         ...compareBriefSnapshots(before, after, completed),
+        previous, remaining: previous ? previousTranslations(inventory.value, lookup) : null,
         rechecks: rechecks.size, reviewed: [...rechecks].filter(key => completed.has(key)).length,
         verified, scope, failed, empty, done, unstarted: total - done - failed - empty,
       }
@@ -511,5 +601,5 @@ export const useBriefStore = defineStore('modBriefs', () => {
       await restoreQueue()
     }
   }
-  return { busy, fetchLinks, loadingLinks, audit, stats, languageStats, journalError, resumable, resumeCount, restoreQueue, discardQueue, stopping, pauseReason, cooling, runningIds, queuedIds, attemptedIds, phase, progress, selected, inventory, index, lookup, failures, run, review, stop, lastRunIds, canAppend }
+  return { busy, overview, libraryState, hydrateLibrary, fetchLinks, loadingLinks, audit, stats, languageStats, journalError, resumable, resumeCount, restoreQueue, discardQueue, stopping, pauseReason, cooling, runningIds, queuedIds, attemptedIds, phase, progress, selected, inventory, index, lookup, failures, run, review, stop, lastRunIds, canAppend }
 })

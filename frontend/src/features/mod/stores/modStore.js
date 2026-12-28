@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { useQuickDesk } from './quickDesk.js'
 import { planSources, sourceKind } from '../lib/sourcePlan.js'
+import { planCoexistence } from '../lib/coexistPlan.js'
+import { compareSubscriptions } from '../lib/subscriptionTime.js'
 import { ref, computed, nextTick, readonly } from 'vue'
 import { deepClone, toast, checkResult, showUserErrorToast, toUserMessage } from '../../../shared/lib/common'
 import { useAppStore } from '../../../app/stores/appStore'
@@ -117,6 +119,7 @@ export const useModStore = defineStore('mods', () => {
 
   // === State ===
   const allModsMap = ref(new Map())   // 核心数据，使用 Map 加速查找
+  let savedModTimes = new Map()
   const dataVersion = ref(0)          // 数据版本，用于响应式刷新触发器
   const {
     installSourceHints,
@@ -141,6 +144,7 @@ export const useModStore = defineStore('mods', () => {
   })
   const activeByPackage = computed(() => byPackage(activeIds.value))
   // 依赖按包名匹配，以当前启用的实际副本为准，忽略缺失占位和物理禁用项。
+  const includesActivePackage = id => activeByPackage.value.has(normalizeCanonicalId(id))
   const isPackageActive = id => {
     const token = activeByPackage.value.get(normalizeCanonicalId(id))
     return !!token && hasRealModById(token)
@@ -288,6 +292,7 @@ export const useModStore = defineStore('mods', () => {
     activeLoadVersionToken,
     dataVersion,
     normalizeHistoryModIds,
+    normalizeCanonicalId,
     resolveStoredMod,
     beforeUndoListHistory: confirmUndoListHistory,
     restoreSourceChanges: (from, to) => restoreSourceChanges(from, to),
@@ -309,7 +314,10 @@ export const useModStore = defineStore('mods', () => {
     activeLoadVersionToken.value = { ...(versionToken || {}) }
   }
   // 获取 Mod 对象
-  const takeModById = (id, defaultName = t('common.entity.unknown_mod', '未知模组')) => {
+  // One lazy, reactive projection per physical pair. Avoid spreading hundreds of
+  // fields and subscribing the whole list to their changes on every row render.
+  const workshopViews = new WeakMap()
+  const takeModById = (id, defaultName) => {
     if (!id) return null
     const tokenInfo = parsePackageToken(id)
     const canonicalId = tokenInfo.canonicalPackageId || normalizeCanonicalId(id)
@@ -322,31 +330,42 @@ export const useModStore = defineStore('mods', () => {
       ...disabledMod, disabled: true, isMissing: false, canonical_package_id: canonicalId,
       active_package_token: tokenInfo.normalizedToken, source_preference: tokenInfo.sourcePreference,
     }
-    if (canonicalId && allModsMap.value.has(canonicalId)) {
-      const mod = allModsMap.value.get(canonicalId)
+    if (canonicalId && availableMod) {
+      const mod = availableMod
       applyInstallSourceHintToMod(mod, canonicalId)
       if (tokenInfo.sourcePreference === 'steam' && mod?.coexist_workshop_variant) {
-        const variant = {
-          ...mod,
-          ...mod.coexist_workshop_variant,
-          local_versions: undefined,
-          local_version_id: undefined,
-          ai_brief: mod.coexist_workshop_variant.ai_brief,
-          package_id: canonicalId,
-          canonical_package_id: canonicalId,
-          active_package_token: buildSteamPackageToken(canonicalId),
-          source_preference: 'steam',
-          is_coexistence: true,
+        let view = workshopViews.get(mod)
+        if (!view) {
+          view = computed(() => {
+            const variant = {
+              ...mod,
+              ...mod.coexist_workshop_variant,
+              last_active_time: mod.last_active_time,
+              last_moved_time: mod.last_moved_time,
+              local_versions: undefined,
+              local_version_id: undefined,
+              ai_brief: mod.coexist_workshop_variant.ai_brief,
+              package_id: canonicalId,
+              canonical_package_id: canonicalId,
+              active_package_token: buildSteamPackageToken(canonicalId),
+              source_preference: 'steam',
+              is_coexistence: true,
+            }
+            applyInstallSourceHintToMod(variant, canonicalId)
+            return variant
+          })
+          workshopViews.set(mod, view)
         }
-        applyInstallSourceHintToMod(variant, canonicalId)
-        return variant
+        return view.value
       }
-      mod.canonical_package_id = canonicalId
-      mod.active_package_token = canonicalId
-      mod.source_preference = 'local'
+      const preference = mod.store === 'workshop' ? 'steam' : 'local'
+      if (mod.canonical_package_id !== canonicalId) mod.canonical_package_id = canonicalId
+      if (mod.active_package_token !== canonicalId) mod.active_package_token = canonicalId
+      if (mod.source_preference !== preference) mod.source_preference = preference
       return mod
     }
     // 构造缺失模组的“幽灵对象”
+    if (defaultName === undefined) defaultName = t('common.entity.unknown_mod', '未知模组')
     const ghostMod = {
       package_id: canonicalId || id,
       canonical_package_id: canonicalId || id,
@@ -431,25 +450,55 @@ export const useModStore = defineStore('mods', () => {
   }
   const isSourceReplacement = id => {
     const active = activeByPackage.value.get(normalizeCanonicalId(id))
-    return !!active && canSwitchCoexistenceSource(id) && isSteamPackageToken(active) !== isSteamPackageToken(id)
+    return !!active && isSteamPackageToken(active) !== isSteamPackageToken(id) && canSwitchCoexistenceSource(id)
   }
+  // This switch belongs to the current view. Never save replacement tokens in a list or draft.
+  const showInactiveCopies = ref(false)
+  const setShowInactiveCopies = show => {
+    if (!show && showInactiveCopies.value) {
+      // A hidden alternate must not be included in the next bulk action.
+      if (selectedIds.value.some(isSourceReplacement)) selectMods([])
+      if (isSourceReplacement(currentTargetId.value)) currentTargetId.value = ''
+    }
+    showInactiveCopies.value = !!show
+  }
+  // Index once per inventory/order change. Selecting a row or tab only reads this index.
+  const inactiveCopyIndex = computed(() => {
+    const group = () => ({ replacements: [], archives: [], locked: [], count: 0 })
+    const groups = { all: group(), local: group(), online: group() }
+    const add = (source, kind, token) => {
+      groups.all[kind].push(token)
+      groups[source][kind].push(token)
+      groups.all.count++
+      groups[source].count++
+    }
+    for (const [pid, token] of activeByPackage.value) {
+      const mod = allModsMap.value.get(pid)
+      if (!mod?.path || mod.isMissing || mod.disabled) continue
+      const steam = isSteamPackageToken(token)
+      if (!steam && mod.local_versions?.length) add('local', 'archives', pid)
+      if (!mod.coexist_workshop_variant || sourceKind(mod, pid) !== 'pair') continue
+      const source = steam ? 'local' : 'online'
+      if (mod.version_lock) add(source, 'locked', pid)
+      else add(source, 'replacements', steam ? pid : buildSteamPackageToken(pid))
+    }
+    return groups
+  })
+  const inactiveCopies = computed(() => inactiveCopyIndex.value[inactiveSource.value])
   const inactiveViewIds = computed(() => {
-    if (inactiveSource.value === 'all') return inactiveIds.value
+    const extra = showInactiveCopies.value ? inactiveCopies.value.replacements : []
+    if (inactiveSource.value === 'all') return extra.length ? inactiveIds.value.concat(extra) : inactiveIds.value
     const online = inactiveSource.value === 'online'
     const visible = []
-    const add = (id, replacement) => {
+    for (const id of inactiveIds.value) {
       const mod = resolveStoredMod(id)
-      if (!mod?.path || mod.isMissing || mod.disabled) return
+      if (!mod?.path || mod.isMissing || mod.disabled) continue
       const pid = normalizeCanonicalId(id)
-      let token = ''
-      if (!online && mod.store !== 'workshop') token = pid
-      if (online && mod.store === 'workshop') token = id
-      if (online && canSwitchCoexistenceSource(id)) token = buildSteamPackageToken(pid)
-      if (token && (!replacement || isSourceReplacement(token))) visible.push(token)
+      if (!online && mod.store !== 'workshop') visible.push(pid)
+      if (online && mod.store === 'workshop') visible.push(id)
+      if (online && canSwitchCoexistenceSource(id)) visible.push(buildSteamPackageToken(pid))
     }
-    inactiveIds.value.forEach(id => add(id, false))
-    activeIds.value.forEach(id => add(id, true))
-    return visible
+    return extra.length ? visible.concat(extra) : visible
   })
   // 获取未激活Mod ID 列表 (全集 - 活跃 - 临时)
   const takeInactiveIds = (previousOrder = savedInactiveIds.value) => {
@@ -469,12 +518,8 @@ export const useModStore = defineStore('mods', () => {
         }
       }
     }
-    // 2. 将 "新 Mod" 按照文件创建时间/修改时间降序排列 (最新的在最前面)
-    newMods.sort((a, b) => {
-      const timeA = Math.max(a.file_create_time || 0, a.file_modify_time || 0)
-      const timeB = Math.max(b.file_create_time || 0, b.file_modify_time || 0)
-      return timeB - timeA
-    })
+    // 新订阅优先，不让文件更新或共存复制时间覆盖订阅时间。
+    newMods.sort(compareSubscriptions)
     const newModIds = newMods.map(m => m.package_id)
     // 3. 将 "旧 Mod" 按照 savedInactiveIds 中的原始顺序排列
     const oldModIds = previousOrder.filter(id => {
@@ -642,6 +687,9 @@ export const useModStore = defineStore('mods', () => {
     const activeSet = buildCanonicalIdSet(preserveListState ? activeIds.value : nextActiveIds)
     // 直接重建 Map，确保删除的 Mod 能被移除，新增的能被加入
     const tempMap = new Map()
+    const diskTimes = new Map()
+    const sameProfile = inventoryProfileId.value === (profileStore.activeContext?.profile_id || profileStore.currentProfileId)
+    if (!sameProfile) setShowInactiveCopies(false)
     data.all_mods.forEach(mod => {
       const canonicalId = normalizeCanonicalId(mod.package_id)
       const pathHash = String(mod.path_hash || '').trim()
@@ -654,10 +702,19 @@ export const useModStore = defineStore('mods', () => {
         if (!mod.coexist_workshop_variant) return
         mod = mod.coexist_workshop_variant
       }
-      // 初始化启用时间（如果 Mod 是 Active 但没有启用时间，则记录为排序文件更新时间，若仍有问题则记录为当前时间）
-      if (canonicalId && activeSet.has(canonicalId) && !mod.last_active_time) {
-        mod.last_active_time = data.active_load_modify_time || Date.now()
+      // 旧版用清单修改时间填补空值，真实启用会同时记录移动。保留原始库记录，视图不猜时间。
+      const rows = [mod, mod.coexist_workshop_variant].filter(Boolean)
+      let active = 0, moved = 0
+      for (const row of rows) {
+        const last_moved_time = Number(row.last_moved_time) || 0
+        const last_active_time = row.last_moved_time === 0 ? 0 : Number(row.last_active_time) || 0
+        diskTimes.set(row.path_hash, { last_active_time, last_moved_time })
+        active = Math.max(active, last_active_time)
+        moved = Math.max(moved, last_moved_time)
       }
+      const current = preserveListState && sameProfile ? allModsMap.value.get(canonicalId) : null
+      mod.last_active_time = current?.last_active_time ?? active
+      mod.last_moved_time = current?.last_moved_time ?? moved
       // 强制保证列表字段存在且格式正确
       if (!Array.isArray(mod.author) && !mod.author) mod.author = ['Unknown']
       if (!Array.isArray(mod.supported_versions)) mod.supported_versions = []
@@ -677,21 +734,35 @@ export const useModStore = defineStore('mods', () => {
     const keep = id => tempMap.has(normalizeCanonicalId(id)) ||
       (!trashed.has(normalizeCanonicalId(id)) && !(preserveListState && hasRealModById(id)))
     const revealedSources = new Map()
-    if (!locked) {
-      activeOrder.value = activeIds.value.filter(keep).map(id => {
-        const pid = normalizeCanonicalId(id)
-        // 新发现本地副本时，不能把已启用的工坊实例悄悄切到本地。
-        if (preserveListState && allModsMap.value.get(pid)?.store === 'workshop' && tempMap.get(pid)?.coexist_workshop_variant) {
-          const token = buildSteamPackageToken(pid)
-          revealedSources.set(id, token)
-          return token
-        }
-        return id
-      })
+    // 同一个工坊实例新增本地副本时，补全其来源标记。锁定期间保留条数与顺序。
+    const revealedSteam = id => {
+      if (!sameProfile || !inventoryLoaded || id !== normalizeCanonicalId(id) || tempMap.get(id)?.version_lock) return false
+      const old = allModsMap.value.get(id)
+      const workshop = tempMap.get(id)?.coexist_workshop_variant
+      return old?.store === 'workshop' && workshop &&
+        (!old.path_hash || !workshop.path_hash || old.path_hash === workshop.path_hash)
+    }
+    const retained = locked ? activeOrder.value : activeOrder.value.filter(keep)
+    const remapped = retained.map(id => {
+      if (!revealedSteam(id)) return id
+      const token = buildSteamPackageToken(id)
+      revealedSources.set(id, token)
+      return token
+    })
+    if (!locked || revealedSources.size) activeOrder.value = remapped
+    // 仅接纳后台共存任务的来源补全，保留界面草稿和其它磁盘变更的过期检测。
+    if (preserveListState && sameProfile && nextActiveIds.length === savedActiveIds.value.length &&
+        nextActiveIds.some((id, i) => id !== savedActiveIds.value[i]) &&
+        nextActiveIds.every((id, i) => {
+          const prior = savedActiveIds.value[i]
+          return prior === id || (revealedSteam(prior) && id === buildSteamPackageToken(prior))
+        })) {
+      setActiveLoadBaseline(nextActiveIds, data.active_load_modify_time, data.active_load_version_token, data.keep_inactive)
     }
     inventoryLoaded = true
     inventoryProfileId.value = profileStore.activeContext?.profile_id || profileStore.currentProfileId
     if (preserveListState) tempIds.value = tempIds.value.filter(keep)
+    savedModTimes = diskTimes
     allModsMap.value = tempMap
     followSourceChanges(revealedSources)
     if (preserveListState) locallyRemovedPathHashes.clear()
@@ -742,11 +813,13 @@ export const useModStore = defineStore('mods', () => {
   // 重置 Mod 数据
   const reset = () => {
     if (activeLocked.value) return false
+    setShowInactiveCopies(false)
     sourceSwitchScope.value = ''
     inventoryLoaded = false
     inventoryProfileId.value = ''
     trashedPackageIds.value = []
     clearListHistory()
+    savedModTimes.clear()
     allModsMap.value.clear()
     activeIds.value = []
     inactiveIds.value = []
@@ -814,7 +887,6 @@ export const useModStore = defineStore('mods', () => {
       return { list, next }
     }).filter(({ list, next }) => next.length !== list.value.length || next.some((id, index) => id !== list.value[index]))
     if (!nextLists.length) return false
-    const previousActive = buildCanonicalIdSet(activeIds.value)
     await runListHistoryTransaction({ type, label, trackedModIds: movingIds }, () => {
       for (const { list, next } of nextLists) list.value = next
       movingIds.forEach(id => dismissedUnavailableIds.delete(id))
@@ -823,7 +895,6 @@ export const useModStore = defineStore('mods', () => {
         const mod = resolveStoredMod(id)
         if (!mod) return
         mod.last_moved_time = now
-        if (targetListId === 'active' && !previousActive.has(normalizeCanonicalId(mod.package_id))) mod.last_active_time = now
       })
     })
     return true
@@ -923,6 +994,10 @@ export const useModStore = defineStore('mods', () => {
     if (!allowActiveEdit()) return false
     if(typeof ids === 'string') ids = [ids]
     const nextIds = Array.isArray(ids) ? [...byPackage(ids).values()] : []
+    if (active && nextIds.some(id => isSteamPackageToken(id) && allModsMap.value.get(normalizeCanonicalId(id))?.version_lock)) {
+      toast.warning(t('versionLocks.blocked', '请先在「版本锁定」中解锁，再切换来源'))
+      return false
+    }
     if (nextIds.length === 0) return false
     if (reviewImpact && !active && nextIds.some(id=>activeByPackage.value.has(normalizeCanonicalId(id)))) {
       const extra = await checkRemoval(nextIds)
@@ -942,16 +1017,19 @@ export const useModStore = defineStore('mods', () => {
         removeIdsOnAllList(nextIds)
         inactiveIds.value.unshift(...nextIds)
       }
-      takeModListByIds(nextIds).forEach(mod => {
-        mod.last_moved_time = Date.now()
-        mod.last_active_time = Date.now()
-      })
+      if (!active) {
+        const now = Date.now()
+        nextIds.forEach(id => {
+          const mod = resolveStoredMod(id)
+          if (mod) mod.last_moved_time = now
+        })
+      }
       return true
     })
   }
   const canSwitchCoexistenceSource = id => {
     const pid = normalizeCanonicalId(id)
-    return sourceKind(allModsMap.value.get(pid), pid) === 'pair'
+    return !allModsMap.value.get(pid)?.version_lock && sourceKind(allModsMap.value.get(pid), pid) === 'pair'
   }
   const activeSourcePlan = computed(() => planSources(activeIds.value, allModsMap.value))
   const selectedActiveTokens = computed(() => {
@@ -960,6 +1038,7 @@ export const useModStore = defineStore('mods', () => {
   })
   const selectedActiveSourcePlan = computed(() => planSources(selectedActiveTokens.value, allModsMap.value))
   const sourceSwitchScope = ref('')
+  const versionScope = ref(null)
   const openSourceSwitch = (scope = 'all') => {
     sourceSwitchScope.value = scope === 'selected' ? 'selected' : 'all'
   }
@@ -1056,6 +1135,7 @@ export const useModStore = defineStore('mods', () => {
     const steamLink = workshopId && String(mod.coexist_workshop_variant?.workshop_id) === workshopId
     const token = exact ? normalizeListToken(id) : active || (steamLink ? buildSteamPackageToken(pid) : pid)
     useQuickDesk().remember(useModStore(), appStore)
+    if (exact && isSourceReplacement(token)) setShowInactiveCopies(true)
     if (tempIds.value.includes(token)) appStore.setSidebarTab('temp')
     else if (!activeIds.value.includes(token) && !inactiveViewIds.value.includes(token)) {
       setInactiveSource(isSteamPackageToken(token) || mod.store === 'workshop' ? 'online' : 'local')
@@ -1372,9 +1452,10 @@ export const useModStore = defineStore('mods', () => {
     }, async () => {
       setListIds('active', sortedIds)
       updateInactiveIds()
-      takeModListByIds(sortedIds).forEach(mod => {
-        mod.last_moved_time = Date.now()
-        mod.last_active_time = Date.now()
+      const now = Date.now()
+      sortedIds.forEach(id => {
+        const mod = resolveStoredMod(id)
+        if (mod) mod.last_moved_time = now
       })
     })
     if (success && !silent) toast.success(t('toast.mod.reset_active_list_done', '启用列表已重置'))
@@ -1392,30 +1473,9 @@ export const useModStore = defineStore('mods', () => {
     }
     return await applyResetActiveListPreset({ silent })
   }
-  const getLocalizeActionTitle = (totalCount = 0, existingCount = 0) => {
-    const createCount = Math.max(Number(totalCount || 0) - Number(existingCount || 0), 0)
-    if (existingCount > 0) return createCount > 0 ? t('dialog.mod.localize.sync_and_create_title', '保存本地模组') : t('dialog.mod.localize.sync_title', '保存本地版本')
-    return t('dialog.mod.localize.create_title', '本地化共存模组')
-  }
-  const resolveLocalizeCandidates = (mods = [], store='workshop') => {
-    const candidateMap = new Map()
-    for (const mod of (Array.isArray(mods) ? mods : [])) {
-      if (mod?.store === store && mod.path_hash) {
-        candidateMap.set(mod.path_hash, { pathHash: mod.path_hash, isExisting: !!mod.is_coexistence })
-      } else if (store === 'workshop' && mod?.coexist_workshop_variant?.path_hash) {
-        candidateMap.set(mod.coexist_workshop_variant.path_hash, { pathHash: mod.coexist_workshop_variant.path_hash, isExisting: true })
-      }
-    }
-    const candidates = [...candidateMap.values()]
-    const existingCount = candidates.filter(m => m.isExisting).length
-    return {
-      candidates,
-      pathHashes: candidates.map(m => m.pathHash),
-      existingCount,
-      createCount: Math.max(candidates.length - existingCount, 0),
-      actionTitle: getLocalizeActionTitle(candidates.length, existingCount),
-    }
-  }
+  const resolveLocalizeCandidates = (mods = [], store = 'workshop') =>
+    planCoexistence(mods, allModsMap.value, disabledModsByToken.value, store)
+
   const formatLocalizeConflictMessage = (conflicts = []) => {
     const rows = conflicts.slice(0, 6).map(item => {
       const packageText = item.package_id || t('common.status.unknown', '未知')
@@ -1441,41 +1501,36 @@ export const useModStore = defineStore('mods', () => {
     {
       type: 'warning',
       actionButtons: [
-        { label: t('common.action.overwrite', '覆盖'), value: 'overwrite', kind: 'danger' },
         { label: t('common.action.save_as', '另存'), value: 'save_as', kind: 'primary' },
         { label: t('common.action.skip', '跳过'), value: 'skip' },
       ],
       defaultActionValue: 'save_as',
     }
   )
-  // 本地化或同步本地共存
-  const localizeSelectedMods = async (store='workshop') => {
-    if (selectedIds.value.length === 0) return;
-    // 使用 path_hash 精确定位当前副本，避免共存场景误选到另一份同包名模组。
-    const { pathHashes, existingCount } = resolveLocalizeCandidates(selectedMods.value, store)
-    if (pathHashes.length === 0) {
-      toast.info(t('toast.mod.localize_no_workshop_items', '选中的模组中没有来自工坊的项'));
-      return;
+  const localizeSelectedMods = (store = 'workshop', updateExisting = false) =>
+    localizeMods(selectedMods.value, store, updateExisting)
+
+  const localizeMods = async (mods, store = 'workshop', updateExisting = false) => {
+    if (updateExisting && !allowActiveEdit()) return false
+    const plan = resolveLocalizeCandidates(mods, store)
+    const pathHashes = updateExisting ? plan.updateHashes : plan.pathHashes
+    if (!pathHashes.length) {
+      toast.info(updateExisting
+        ? t('coexistAction.no_update', '没有需要更新的本地副本。已跳过同版本、已锁定或无法匹配的项。')
+        : t('coexistAction.no_missing', '没有需要补齐的本地副本。已有共存副本和版本锁定项均会跳过。'))
+      return false
     }
-    await localizeMods(pathHashes, store, { existingCount })
-  }
-  const localizeMods = async (pathHashes, store='workshop', options = {}) => {
-    const storeText = store === 'workshop' ? t('common.source.workshop', 'Steam 创意工坊') : store
-    const existingCount = Number(options?.existingCount || 0)
-    const createCount = Math.max(pathHashes.length - existingCount, 0)
-    const actionTitle = getLocalizeActionTitle(pathHashes.length, existingCount)
-    const syncMessage = existingCount > 0
-      ? (
-          createCount > 0
-            ? t('dialog.mod.localize.sync_and_create_message', '共 {total} 个{store}模组。新增 {createCount} 个，更新 {existingCount} 个。同包名且版本号相同的不同文件将分别保留，版本号不同或缺失时会覆盖原件。', { total: pathHashes.length, store: storeText, createCount, existingCount })
-            : t('dialog.mod.localize.sync_message', '已有 {total} 个{store}模组的本地副本。\n同包名且版本号相同的不同文件将分别保留。版本号不同或缺失时会覆盖原件，相同内容跳过。', { total: pathHashes.length, store: storeText })
-        )
-      : t('dialog.mod.localize.create_message', '确定要将选中的 {total} 个{store}模组本地化为共存模组吗？\n本地化后会独立占用磁盘空间，后续{store}更新不会自动改动这些本地副本。', { total: pathHashes.length, store: storeText })
-    const confirm = await confirmStore.confirmAction(
-      actionTitle,
-      syncMessage,
-      { type: existingCount > 0 ? 'warning' : 'info', confirmText: existingCount > 0 ? t('common.action.start_processing', '开始处理') : t('common.action.start_localize', '开始本地化') }
-    );
+    const actionTitle = updateExisting
+      ? t('coexistAction.update', '从 Steam 更新本地')
+      : t('coexistAction.create', '本地化共存（仅补缺）')
+    const counts = { count: pathHashes.length, skipped: updateExisting ? plan.updateSkippedCount : plan.skippedCount }
+    const message = updateExisting
+      ? t('coexistAction.update_notice', '待更新 {count} 项，跳过 {skipped} 项。\n同版本和已锁定项不变。版本不同或缺失时，先备份旧副本，再用 Steam 文件替换整个本地目录。', counts)
+      : t('coexistAction.create_notice', '新增 {count} 个本地副本，跳过 {skipped} 项。\n仅复制没有本地副本的模组。已有副本、版本锁定、启用来源和顺序保持不变。', counts)
+    const confirm = await confirmStore.confirmAction(actionTitle, message, {
+      type: updateExisting ? 'warning' : 'info',
+      confirmText: updateExisting ? t('coexistAction.confirm_update', '备份并更新') : t('common.action.start_localize', '开始本地化'),
+    })
     if (!confirm) return false
 
     let conflictAction = ''
@@ -1483,7 +1538,7 @@ export const useModStore = defineStore('mods', () => {
       appStore.isLoading = true
       let res
       try {
-        res = await window.pywebview.api.localize_workshop_mods(pathHashes, store, conflictAction)
+        res = await window.pywebview.api.localize_workshop_mods(pathHashes, store, conflictAction, updateExisting)
       } finally {
         appStore.isLoading = false
       }
@@ -1491,6 +1546,10 @@ export const useModStore = defineStore('mods', () => {
         conflictAction = await chooseLocalizeConflictAction(res.data.conflicts || [])
         if (!conflictAction) return false
         continue
+      }
+      if (res?.status === 'success' && res.data?.skipped_count && !res.data.task_id) {
+        toast.info(t('coexistAction.no_change', '核对磁盘后无需复制，已跳过 {count} 项。', { count: res.data.skipped_count }))
+        return false
       }
       return checkResult(res, actionTitle)
     }
@@ -1681,15 +1740,19 @@ export const useModStore = defineStore('mods', () => {
     if (!window.pywebview) return
     appStore.isLoading = true
     try {
-      // 提取所有对象的时间属性 {package_id:xxxx, last_active_time:xxxx, last_moved_time:xxxx}
-      const all_mods = Array.from(allModsMap.value.values(), mod => ({
-        path_hash: mod.path_hash,
-        package_id: mod.package_id,
-        last_active_time: mod.last_active_time,
-        last_moved_time: mod.last_moved_time
-      }));
-      console.debug("准备更新 Mod 最后操作时间:", {all_mods_time:all_mods})
-      const res = await window.pywebview.api.mod_time_update(all_mods)
+      const baseline = savedModTimes
+      const changes = []
+      for (const mod of allModsMap.value.values()) {
+        const { last_active_time, last_moved_time } = mod
+        for (const path_hash of [mod.path_hash, mod.coexist_workshop_variant?.path_hash]) {
+          if (!path_hash) continue
+          const old = baseline.get(path_hash)
+          if (old?.last_active_time === last_active_time && old?.last_moved_time === last_moved_time) continue
+          changes.push({ path_hash, last_active_time, last_moved_time })
+        }
+      }
+      if (!changes.length) return true
+      const res = await window.pywebview.api.mod_time_update(changes)
       if (!checkResult(res, t('check.mod.update_time', '更新Mod最后操作时间'))) {
         await appStore.refreshModCoreData('Mod 时间更新失败后同步模组数据', {
           preserveListState: true,
@@ -1699,6 +1762,7 @@ export const useModStore = defineStore('mods', () => {
         })
         return false
       }
+      for (const row of changes) baseline.set(row.path_hash, row)
       return true
     } catch (e) {
       console.error("更新Mod最后操作时间异常:", e)
@@ -2022,7 +2086,8 @@ export const useModStore = defineStore('mods', () => {
     listHistoryUndoStack, listHistoryRedoStack, isApplyingListHistory,
 
     // 派生状态
-    inactiveSource, inactiveViewIds, setInactiveSource, isSourceReplacement, isPackageActive, activeLocked, allowActiveEdit,
+    inactiveSource, inactiveViewIds, setInactiveSource, isSourceReplacement, includesActivePackage, isPackageActive, activeLocked, allowActiveEdit,
+    inactiveCopies, showInactiveCopies, setShowInactiveCopies,
     isDirty, selectedMods, selectedStats, allModTags, modIssues, exportableVisibleCount, exportableActiveCount,
     listHistoryTotal, listHistoryPosition,
     canUndoListHistory, canRedoListHistory,
@@ -2036,7 +2101,7 @@ export const useModStore = defineStore('mods', () => {
     // 扫描、排序与模组操作
     scanMods, scanComplete, autoSortMods, clearPendingSortConflict, retryAutoSortAfterRuleChange, resetActiveList, applyResetActiveListPreset, resolveResetActiveListPreview, resolveLocalizeCandidates, localizeSelectedMods, localizeMods, disableMods, disableSelectedMods, deleteMods, deleteSelectedModFiles, unsubscribeSelectedWorkshopMods, smartInsertMods,
     canSwitchCoexistenceSource, switchCoexistenceSource, toggleCoexistenceSource, toggleSelectedCoexistenceSource, revealSelectedMod, revealModReference,
-    activeSourcePlan, selectedActiveSourcePlan, selectedActiveTokens, switchActiveSources, sourcePlanFor, sourceSwitchScope, openSourceSwitch,
+    activeSourcePlan, selectedActiveSourcePlan, selectedActiveTokens, switchActiveSources, sourcePlanFor, sourceSwitchScope, openSourceSwitch, versionScope,
     // 用户数据与联锁
     updateModUserData, updateModTime, linkMods, unlinkMods, healInterlock, getInterlockMissingDetails, batchUpdateModsUserData,
     applyAliasReview,

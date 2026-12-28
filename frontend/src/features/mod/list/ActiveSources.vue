@@ -160,7 +160,7 @@ const filtered = computed(() => {
     const mod = mods.takeModById(id)
     return {
       id, index:positions.get(id), name:listModTitle(mod,titles.chinese) || id,
-      original:mod.name || id, translated:mod.title_zh || '', online:isSteamPackageToken(id),
+      original:mod.name || id, translated:mod.title_zh || mod.previous_title_zh || '', online:isSteamPackageToken(id),
       outdated:mod.coexist_sync_state === 'outdated',
     }
   }).filter(row => !q || [row.name,row.id,row.original,row.translated].some(text => text.toLowerCase().includes(q)))

@@ -27,7 +27,8 @@ export function planSources(tokens, inventory) {
     if (!pid || seen.has(pid)) continue
     seen.add(pid)
     plan.total++
-    const kind = sourceKind(inventory.get(pid), pid)
+    const mod = inventory.get(pid)
+    const kind = mod?.version_lock ? 'skipped' : sourceKind(mod, pid)
     if (kind === 'pair') {
       plan.swap.push(token)
       if (isSteamPackageToken(token)) plan.toLocal.push(token)

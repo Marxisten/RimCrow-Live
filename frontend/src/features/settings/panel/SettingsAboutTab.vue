@@ -16,7 +16,7 @@
               <div v-if="liveInfo" class="mt-2 space-y-1 break-all text-xs text-text-soft">
                 <strong>{{ liveInfo.version }} · {{ t('live.verify','当前文件校验') }} {{ liveInfo.verified || '—' }}</strong>
                 <p>{{ liveInfo.program }}</p>
-                <button v-if="liveInfo.rollback" class="text-accent-primary" @click="appStore.openPath(liveInfo.rollback)">{{ t('live.rollback','定位已验证的上一版，退出本程序后可回退') }} · Live28</button>
+                <button v-if="liveInfo.rollback" class="text-accent-primary" @click="appStore.openPath(liveInfo.rollback)">{{ t('live.rollback','定位已验证的上一版，退出本程序后可回退') }} · {{ liveInfo.rollback.split(/[\\/]/).pop() }}</button>
               </div>
             </div>
           </div>

@@ -103,6 +103,28 @@ try {
   assert.match(await btn('local').innerText(),/2/)
   await btn('local').click()
   assert.deepEqual(await order(),['ludeon.rimworld','a','b_steam','c','online','local'])
+  const copies=el('#inactive [data-inactive-copies]')
+  const sourceTab=id=>el('#inactive [data-mod-source="'+id+'"]')
+  const inactiveRows=()=>page.evaluate(()=>[...mods.inactiveViewIds])
+  const initialSourceOrder=await order()
+  for (const [tab,ordinary,extra] of [
+    ['local','inactive',['b']],['online','inactive_steam',['a_steam','c_steam']],['all','inactive',['a_steam','b','c_steam']],
+  ]) {
+    await sourceTab(tab).click()
+    assert.deepEqual(await inactiveRows(),[ordinary])
+    assert.match(await copies.innerText(),/显示副本/)
+    assert.equal(await copies.getAttribute('aria-pressed'),'false')
+    if(tab==='all') await snapshot('copies-hidden')
+    await copies.click()
+    assert.deepEqual(await inactiveRows(),[ordinary,...extra])
+    assert.equal(await copies.getAttribute('aria-pressed'),'true')
+    for (const token of extra) await el('#inactive [data-id="'+token+'"] .select-trigger').first().waitFor()
+    if(tab==='all') await snapshot('copies-shown')
+    await copies.click()
+    assert.deepEqual(await inactiveRows(),[ordinary])
+    assert.deepEqual(await order(),initialSourceOrder)
+  }
+  console.log('PASS: hidden copies in all three views and reversible source projections')
   await row('a').click()
   await row('b_steam').click({modifiers:['Control']})
   assert.deepEqual(await page.evaluate(()=>[...mods.selectedIds]),['a','b_steam'])
@@ -162,6 +184,200 @@ try {
   assert.match(await btn('steam').innerText(),/\b1$/)
   await btn('steam').click()
   assert.deepEqual((await order()).filter(id=>id.endsWith('_steam')),['demo.115_steam'])
+  await page.evaluate(()=>{
+    const rows=Array.from({length:120},(_,i)=>{
+      const package_id='recent.'+i
+      const t=i<2 ? 0 : new Date(2026,11,26,12,0,Math.min(i,118)).getTime()
+      return {package_id,path_hash:package_id,name:'Package '+i,store:'workshop',path:'Steam/'+i,last_active_time:t,last_moved_time:t}
+    })
+    mods.clearSelection()
+    mods.setMods({all_mods:rows,active_load_order:rows.map(m=>m.package_id)}, {resetHistory:true})
+  })
+  const original=await order()
+  const sort=el('#active button').filter({hasText:'最近启用'}).first()
+  await sort.click()
+  await sort.getByText('时间',{exact:true}).hover()
+  await sort.getByText('最近启用',{exact:true}).last().click()
+  const stamp=el('#active [data-activation-time]')
+  await stamp.first().waitFor()
+  const visible=()=>stamp.evaluateAll(xs=>xs.map(x=>x.closest('[data-id]').dataset.id))
+  assert.deepEqual((await visible()).slice(0,3),['recent.118','recent.119','recent.117'])
+  assert.match(await stamp.first().innerText(),/12.?26.*12:01:58/)
+  assert.equal(await el('#active [data-startup-mark="list"]').count(),0)
+  await snapshot('recent')
+  await sort.locator('xpath=following-sibling::*[1]').click()
+  await page.waitForFunction(()=>document.querySelector('#active [data-activation-time]')?.closest('[data-id]').dataset.id==='recent.2')
+  assert.match(await sort.innerText(),/最早启用/)
+  assert.deepEqual(await order(),original)
+  await el('#active').getByText('已排序',{exact:true}).click()
+  await stamp.first().waitFor({state:'detached'})
+  assert.deepEqual(await order(),original)
+  assert.equal(await page.evaluate(()=>mods.isDirty),false)
+  console.log('PASS: recent activation clock, direction toggle, tied batch, missing timestamps and original load order')
+  await page.evaluate(()=>{
+    const asset=(package_id,name,day,modified,source='steam')=>({
+      package_id,name,path_hash:package_id,store:'workshop',path:'Steam/'+package_id,
+      file_create_time:new Date(2026,11,modified).getTime(),file_modify_time:new Date(2026,11,modified).getTime(),
+      time_subscribed:day ? new Date(2026,11,day,13,46,41).getTime() : 0,subscription_time_source:day ? source : '',
+    })
+    const items=[
+      asset('older','旧订阅 · 今天更新',10,27), asset('unknown','订阅时间缺失',0,26),
+      asset('new','同批订阅 A',23,23), asset('batch','同批订阅 B',23,23),
+      asset('observed','仅检测到订阅',16,17,'observed'),
+    ]
+    const inactive=items.map(m=>({...m,package_id:'off.'+m.package_id,path_hash:'off.'+m.path_hash}))
+    mods.clearSelection()
+    mods.setMods({all_mods:[...items,...inactive],active_load_order:items.map(m=>m.package_id)}, {resetHistory:true})
+    mods.inactiveSource='all'
+  })
+  const beforeSubscription=await order()
+  for (const id of ['active','inactive']){
+    const target=el('#'+id+' button').filter({hasText:'订阅时间'}).first()
+    const prefix=id==='active'?'':'off.'
+    await target.click()
+    await target.getByText('时间',{exact:true}).hover()
+    assert.equal(await target.getByText('文件创建时间',{exact:true}).isVisible(),false)
+    await target.getByText('订阅时间',{exact:true}).last().click()
+    const times=el('#'+id+' [data-subscription-time]')
+    await times.first().waitFor()
+    const orderByDate=()=>times.evaluateAll(xs=>xs.map(x=>x.closest('[data-id]').dataset.id))
+    assert.deepEqual(await orderByDate(),['new','batch','observed','older','unknown'].map(x=>prefix+x))
+    assert.equal(await times.first().innerText(),'12/23 13:46:41')
+    assert.match(await times.nth(2).innerText(),/≈.*12\/16/)
+    assert.match(await times.nth(2).getAttribute('title'),/估算/)
+    assert.equal(await times.last().innerText(),'时间未知')
+    await target.locator('xpath=following-sibling::*[1]').click()
+    await page.waitForFunction(({id,first})=>document.querySelector('#'+id+' [data-subscription-time]')?.closest('[data-id]').dataset.id===first,{id,first:prefix+'older'})
+    assert.deepEqual(await orderByDate(),['older','observed','new','batch','unknown'].map(x=>prefix+x))
+    await target.locator('xpath=following-sibling::*[1]').click()
+  }
+  await snapshot('subscription')
+  await el('#active').getByText('已排序',{exact:true}).click()
+  await el('#active [data-subscription-time]').first().waitFor({state:'detached'})
+  await el('#inactive').getByText('已排序',{exact:true}).click()
+  await el('#inactive [data-subscription-time]').first().waitFor({state:'detached'})
+  assert.deepEqual(await order(),beforeSubscription)
+  assert.equal(await page.evaluate(()=>mods.isDirty),false)
+  console.log('PASS: subscription dates, observed and missing times, both columns and directions, unchanged game order')
+  await page.setViewportSize({width:1300,height:822})
+  await page.evaluate(()=>{
+    const ok=data=>({status:'success',data})
+    const asset=(package_id,name,store,version)=>({package_id,name,store,version,
+      path_hash:store+package_id,path:store+'/'+package_id,supported_versions:['1.7']})
+    const pin={digest:'924beaad0f',previous:'82869c99bc',update:true}
+    const paired=(id,name,version_lock)=>({...asset(id,name,'local','1.2.4'),
+      coexist_workshop_variant:asset(id,name,'workshop','1.3.0'),version_lock})
+    const items=[asset('ludeon.rimworld','核心','local','1.7'),
+      paired('demo.library','拓展框架',pin),paired('demo.empire','帝国派系',pin),
+      paired('demo.travel','远途旅行'),asset('demo.islands','群岛地貌','workshop','2.1.0'),
+      paired('demo.road','远古道路',{digest:'1adf',stable:'1adf'}),
+      asset('demo.tools','建筑工具箱','local','1.0')]
+    const origin=items.map(m=>m.package_id==='demo.travel'?'demo.travel_steam':m.package_id)
+    mods.clearSelection()
+    mods.setMods({all_mods:items,active_load_order:origin},{resetHistory:true})
+    window.operations=[]
+    let response
+    Object.assign(window.pywebview.api,{
+      mod_version_preview:async(profile,order,ids,op,target)=>{
+        operations.push([profile,order,ids,op,target])
+        response={stage:'ready',result:ids.map(id=>({
+          id,version:'1.2.4',next:'1.3.0',previous:'924beaad0f',digest:'35ebbcdcde',replace:true,
+          state:op,eligible:id!=='demo.empire',added:op==='history'?[]:id==='demo.empire'?['missing.library']:['demo.tools'],
+          removed:op==='history'?['demo.tools']:[],overlap:op==='history'?[{id:'demo.tools',files:['Shared.dll']}]:[],
+          missing:id==='demo.empire'?['missing.library']:[],extraBytes:12345678,
+        }))}
+        return ok({token:'preview'})
+      },
+      mod_version_status:async()=>ok(response),
+      mod_version_history:async()=>ok([{id:'82869c99bc',version:'1.2.2',current:false}]),
+      mod_version_apply:async(token,ids)=>{
+        operations.push([token,ids])
+        response={stage:'done',result:ids.length}
+        return ok(true)
+      },
+      get_mod_list_core:async()=>ok({all_mods:items,active_load_order:origin,active_context:profiles.activeContext}),
+    })
+  })
+  const initial=await order()
+  assert.deepEqual(await inactiveRows(),[])
+  await copies.click()
+  assert.deepEqual(await inactiveRows(),['demo.travel'])
+  assert.match(await el('[data-inactive-locked]').innerText(),/3/)
+  await el('[data-inactive-locked]').click()
+  await el('[data-version-row="demo.library"]').waitFor()
+  assert.equal(await el('[data-version-row]').count(),3)
+  assert.equal(await el('[data-version-row] input:checked').count(),0)
+  await page.keyboard.press('Escape')
+  await copies.click()
+  assert.deepEqual(await order(),initial)
+  assert.deepEqual(await page.evaluate(()=>operations),[])
+  console.log('PASS: locked copies open a read-only overview with no implicit action')
+  const version=el('#active [data-version-open]')
+  const op=name=>el('[data-version-action="'+name+'"]')
+  const confirm=el('[data-version-confirm]')
+  await version.click()
+  assert.equal(await el('[data-version-row]').count(),6)
+  assert.equal(await op('lock').isDisabled(),true)
+  await snapshot('versions')
+  await el('[data-version-tab="update"]').click()
+  await el('[data-version-all]').check()
+  assert.match(await op('update').innerText(),/2/)
+  await op('update').click()
+  await confirm.waitFor()
+  assert.match(await confirm.innerText(),/1/)
+  assert.match(await el('[data-version-space]').innerText(),/12 MiB/)
+  assert.ok(await el('[data-version-row="demo.empire"] input').isDisabled())
+  assert.match(await el('[data-version-desk]').innerText(),/missing.library/)
+  await snapshot('versions-preview')
+  await confirm.click()
+  await op('lock').waitFor()
+  assert.deepEqual(await page.evaluate(()=>operations),[
+    ['default',initial,['demo.library','demo.empire'],'update',''],['preview',['demo.library']]])
+  assert.deepEqual(await order(),initial)
+  await page.keyboard.press('Escape')
+  await row('demo.travel_steam').click({button:'right'})
+  await page.getByText('版本锁定',{exact:true}).last().click()
+  await op('lock').waitFor()
+  assert.match(await op('lock').innerText(),/1/)
+  assert.ok(await el('[data-version-row="demo.travel"] input').isChecked())
+  await page.setViewportSize({width:800,height:540})
+  await snapshot('versions-narrow')
+  assert.ok(await page.evaluate(()=>Array.from(document.querySelectorAll('[data-version-desk], [role=dialog] footer'))
+    .every(n=>n.scrollWidth<=n.clientWidth+1 && n.getBoundingClientRect().bottom<=innerHeight+1)))
+  await el('[data-version-row="demo.library"] button').click()
+  await page.getByText('恢复并锁定此版').click()
+  await confirm.waitFor()
+  assert.deepEqual(await page.evaluate(()=>operations.at(-1).slice(2)),[['demo.library'],'history','82869c99bc'])
+  assert.match(await el('[data-version-desk]').innerText(),/Shared.dll/)
+  assert.ok(await confirm.isDisabled())
+  assert.ok(await el('[data-version-all]').isDisabled())
+  await el('[data-version-row="demo.library"] input').check()
+  assert.ok(await confirm.isEnabled())
+  await page.evaluate(()=>{state.isGameRunning=true})
+  assert.ok(await confirm.isDisabled())
+  await page.keyboard.press('Escape')
+  await page.evaluate(()=>{
+    state.isGameRunning=false
+    const rows=Array.from({length:1135},(_,i)=>({
+      package_id:'batch.'+i,store:'workshop',path:'Steam/'+i,path_hash:'s'+i,name:'Mod '+i,
+    }))
+    mods.clearSelection()
+    mods.setMods({all_mods:rows,active_load_order:rows.map(m=>m.package_id)},{resetHistory:true})
+  })
+  await version.click()
+  assert.equal(await el('[data-version-row]').count(),80)
+  await el('[data-version-all]').check()
+  assert.match(await op('lock').innerText(),/1135/)
+  await el('[data-version-desk] input[type=search]').fill('#1135')
+  assert.equal(await el('[data-version-row]').count(),1)
+  assert.ok(await op('lock').isDisabled())
+  await el('[data-version-all]').check()
+  await op('lock').click()
+  await confirm.waitFor()
+  assert.deepEqual(await page.evaluate(()=>operations.at(-1)[2]),['batch.1134'])
+  assert.ok((await order()).length===1135)
+  await page.keyboard.press('Escape')
+  console.log('PASS: pinned versions, filtered batch, blocked dependency, selected preview, history and game lock')
   assert.deepEqual(errors,[])
   console.log('PASS: hidden source preview, opt-in, per-row choice, Ctrl+click, mixed context menu, all, undo, narrow layout, game lock')
 } finally {

@@ -4,8 +4,24 @@ import { buildWorkshopWebUrl } from '../../../shared/lib/steamUri.js'
 
 export const canReadBrief = mod => !!mod?.path_hash && !!mod.path && !mod.disabled && !mod.isMissing && !isOfficialMod(mod)
 
+// Count physical copies once. Old text is readable, but never satisfies a translation job.
+export function previousTranslations(items, lookup) {
+  const seen = new Set()
+  const result = { titles: 0, briefs: 0, reused: 0 }
+  for (const mod of items) {
+    if (!canReadBrief(mod) || seen.has(mod.path_hash)) continue
+    seen.add(mod.path_hash)
+    const brief = lookup(mod)
+    if (mod.previous_title_zh && !mod.title_zh) result.titles++
+    if (brief?.previous_translation && !brief.translation) result.briefs++
+    else if (brief?.updated && brief.state === 'ready' && brief.translation) result.reused++
+  }
+  return result
+}
+
 // The backend classifies the effective Steam/local text and verifies the saved revision.
 export function needsRelationsOnly(mod, brief) {
+  if (brief?.previous_translation && !brief.translation) return false
   return brief?.state === 'ready' || mod.brief_mode === 'relations'
     || (['partial', 'review'].includes(brief?.state) && !!brief.translation)
 }

@@ -105,6 +105,13 @@ def _detect_initial_language() -> str:
     return code if code in _BUILTIN_UI_LANGUAGE_CODES else "en"
 
 
+def is_full_link_deployment(value: Any) -> bool:
+    """兼容旧版选择框的字符串。只有明确选择完全重建时才拆除有效链接。"""
+    if isinstance(value, str):
+        return value.strip().casefold() in {"full", "true", "1"}
+    return value is True or (type(value) is int and value == 1)
+
+
 def normalize_github_mirrors(raw: Any, *, strict: bool = False) -> list[dict[str, Any]]:
     """归一化用户自定义镜像节点；能力和健康状态由探测结果写回。"""
     if not isinstance(raw, list):
@@ -719,6 +726,7 @@ class SettingsManager:
 
     def _normalize_config(self) -> list[str]:
         warnings: list[str] = []
+        self.config.link_deployment_mode_full = is_full_link_deployment(self.config.link_deployment_mode_full)
         previous_home_path = str(self.config.home_path or "").strip()
         relocation = apply_config_relocation(self.config, previous_home_path, str(HOME_DIR))
         if relocation.moved:

@@ -1,6 +1,7 @@
 """Display-only simplified Chinese Mod titles, independent of the brief audit and aliases."""
 import re
 import sqlite3
+from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
 
@@ -11,6 +12,15 @@ _HAN = re.compile(r"[\u3400-\u9fff]")
 def _key(item):
     return (str(item.get("canonical_package_id") or item.get("package_id") or "").strip().lower(),
             str(item.get("name") or "").strip())
+
+
+def _origin(item):
+    # Workshop IDs survive a library move. Independent local forks can share a package ID.
+    wid = str(item.get("workshop_id") or "").strip()
+    if wid.isdigit() and item.get("store") not in ("local", "self"):
+        return "steam:" + wid
+    path = item.get("path_hash")
+    return "local:" + str(path) if path else ""
 
 
 def _valid(title):
@@ -44,17 +54,50 @@ class ModTitleCache:
             db.executemany("INSERT OR IGNORE INTO titles VALUES (?, ?, ?)", valid)
             return db.total_changes
 
-    def attach(self, mods):
-        names = {}
+    def attach(self, mods, *, remember=False):
+        items = [item for mod in mods for item in (mod, mod.get("coexist_workshop_variant")) if item]
+        names, origins = defaultdict(dict), defaultdict(dict)
+        installed = defaultdict(set)
+        for item in items:
+            installed[_key(item)[0]].add(_origin(item))
+
         if self.path.is_file():
             with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
-                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='titles'").fetchone():
-                    names = {(pid, source): title for pid, source, title in db.execute("SELECT package_id,source,zh FROM titles")}
-        for mod in mods:
-            for item in (mod, mod.get("coexist_workshop_variant")):
-                if item:
-                    # Always set the value so the Steam copy cannot inherit the local copy's title.
-                    item["title_zh"] = names.get(_key(item), "")
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "titles" in tables:
+                    for pid, source, zh in db.execute("SELECT package_id,source,zh FROM titles"):
+                        names[pid][source] = zh
+                if "title_origins" in tables:
+                    for pid, origin, source in db.execute("SELECT package_id,origin,source FROM title_origins"):
+                        origins[pid][origin] = source
+
+        bindings = set()
+        for item in items:
+            pid, source = _key(item)
+            origin = _origin(item)
+            # Set both fields even when empty so a Workshop variant cannot inherit the local name.
+            item["title_zh"] = names[pid].get(source, "")
+            item["previous_title_zh"] = ""
+            if not pid or not source or not origin or _HAN.search(source):
+                continue
+            if item["title_zh"]:
+                if remember and origins[pid].get(origin) != source:
+                    bindings.add((pid, origin, source))
+                continue
+            previous = origins[pid].get(origin)
+            # Live38 only stored (package ID, original name). Never pick between two
+            # editions, or use a title already bound to a different physical source.
+            if not origins[pid] and len(installed[pid]) == 1 and len(names[pid]) == 1:
+                previous = next(iter(names[pid]))
+            if previous:
+                item["previous_title_zh"] = names[pid].get(previous, "")
+
+        if bindings:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS title_origins (
+                    package_id TEXT NOT NULL, origin TEXT NOT NULL, source TEXT NOT NULL,
+                    PRIMARY KEY (package_id, origin))""")
+                db.executemany("INSERT OR REPLACE INTO title_origins VALUES (?, ?, ?)", bindings)
 
     def translate(self, mods, request):
         self.attach(mods)
@@ -67,4 +110,4 @@ class ModTitleCache:
             return
         translated = request({key: source for (_, source), key in keys.items()})
         self.save((pid, source, translated.get(key)) for (pid, source), key in keys.items())
-        self.attach(mods)
+        self.attach(mods, remember=True)

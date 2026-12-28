@@ -231,7 +231,7 @@ class TestFileManager(unittest.TestCase):
             src.mkdir()
             local_root.mkdir()
             (src / "About").mkdir()
-            (src / "About" / "About.xml").write_text("<ModMetaData />", encoding="utf-8")
+            self._write_mod_about(src, "test.mod")
 
             events = []
             with patch("backend.managers.mgr_files.threading.Thread", ImmediateThread), \
@@ -257,7 +257,7 @@ class TestFileManager(unittest.TestCase):
             self.assertEqual(payload["success_paths"], [expected_success])
             self.assertEqual(payload["size_check_paths"], [expected_source, expected_success])
 
-    def test_localize_syncs_existing_legacy_underscore_folder_for_same_package(self):
+    def test_localize_skips_existing_legacy_underscore_folder_for_same_package(self):
         class ImmediateThread:
             def __init__(self, target, *args, **kwargs):
                 self.target = target
@@ -290,8 +290,9 @@ class TestFileManager(unittest.TestCase):
                 ], str(local_root))
 
             complete_payloads = [payload for name, payload in events if name == "localize-complete"]
-            self.assertEqual(len(complete_payloads), 1)
-            self.assertEqual(complete_payloads[0]["success_paths"], [normalize_path_for_storage(str(legacy_dst))])
+            self.assertEqual(complete_payloads, [])
+            self.assertFalse((local_root / "123456").exists())
+            self.assertTrue(legacy_dst.is_dir())
 
     def test_localize_reports_same_folder_different_package_conflict(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -319,7 +320,7 @@ class TestFileManager(unittest.TestCase):
             self.assertEqual(result["conflicts"][0]["package_id"], "target.mod")
             self.assertEqual(result["conflicts"][0]["existing_package_id"], "other.mod")
 
-    def test_localize_save_as_overwrites_legacy_underscore_folder_for_conflict(self):
+    def test_localize_save_as_preserves_occupied_legacy_underscore_folder(self):
         class ImmediateThread:
             def __init__(self, target, *args, **kwargs):
                 self.target = target
@@ -354,9 +355,8 @@ class TestFileManager(unittest.TestCase):
                 ], str(local_root), conflict_action="save_as")
 
             complete_payloads = [payload for name, payload in events if name == "localize-complete"]
-            self.assertEqual(len(complete_payloads), 1)
-            self.assertEqual(complete_payloads[0]["success_paths"], [normalize_path_for_storage(str(save_as_dst))])
-            self.assertIn("<packageId>target.mod</packageId>", (save_as_dst / "About" / "About.xml").read_text(encoding="utf-8"))
+            self.assertEqual(complete_payloads, [])
+            self.assertIn("<packageId>legacy.other</packageId>", (save_as_dst / "About" / "About.xml").read_text(encoding="utf-8"))
 
     def test_check_steam_path_accepts_macos_steam_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -748,9 +748,17 @@ def test_failed_rollback_is_in_user_visible_message(tmp_path):
     for folder in (root, old, source): folder.mkdir()
     old_link = root / "_Link_old"
     FileManager._create_directory_link(str(old), str(old_link))
-    with patch.object(FileManager, "_create_directory_link", side_effect=OSError("creation blocked")):
+    # 新链接预备失败时旧链接不会被拆。让发布阶段和随后恢复旧链接的步骤都失败。
+    create = FileManager._create_directory_link
+    def refuse_restore(src, dst):
+        if dst == str(old_link):
+            raise OSError("restore blocked")
+        create(src, dst)
+    with patch.object(FileManager, "_create_directory_link", side_effect=refuse_restore), \
+            patch("backend.managers.mgr_files.os.rename", side_effect=OSError("publish blocked")):
         result = FileManager.sync_managed_links(str(root), [str(source)])
     assert not result.ok and result.rollback_errors
+    assert "publish blocked" in result.message and "restore blocked" in result.message
     assert str(old_link) in result.message
     assert (old).is_dir() and source.is_dir()
 

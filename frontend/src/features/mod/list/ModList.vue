@@ -9,6 +9,7 @@
         <div :class="`w-1.5 h-1.5 mr-1 rounded-full bg-accent-${listColor} shadow-lg shadow-accent-primary`"></div>
         <span class="mr-1">{{ title }}</span>
         <ActiveSources v-if="listId === 'active'" />
+        <VersionLocks v-if="listId === 'active'" />
         <button v-if="listId === 'active'" type="button" data-startup-marks :aria-pressed="startupMarks.shown"
           v-tooltip="t('startup.toggleMarks','显示或隐藏启用栏的启动耗时标注')"
           class="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1 py-0.5 text-xs tracking-normal hover:bg-bg-overlay/10"
@@ -24,6 +25,16 @@
             {{ source.label }}
           </button>
         </span>
+        <button v-if="listId === 'inactive' && (modStore.inactiveCopies.count || modStore.showInactiveCopies)"
+          type="button" data-inactive-copies :aria-pressed="modStore.showInactiveCopies"
+          v-tooltip="t('ui.mod_list.source.copies_hint', '默认隐藏已启用 Mod 的另一来源和本地历史版本。只改变显示，切换环境或重开后自动隐藏。')"
+          class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium tracking-normal transition-colors"
+          :class="modStore.showInactiveCopies ? 'border-accent-primary/60 bg-accent-primary/15 text-accent-primary' : 'border-border-base/15 text-text-soft hover:text-accent-primary hover:bg-bg-overlay/10'"
+          @click.stop="modStore.setShowInactiveCopies(!modStore.showInactiveCopies)">
+          <component :is="modStore.showInactiveCopies ? EyeOff : Eye" class="size-3.5" aria-hidden="true"/>
+          {{ modStore.showInactiveCopies ? t('ui.mod_list.source.hide_copies', '隐藏副本') : t('ui.mod_list.source.show_copies', '显示副本') }}
+          <span class="tabular-nums">{{ modStore.inactiveCopies.count }}</span>
+        </button>
         <span v-if="listId === 'active' && modStore.activeLocked" class="rounded px-1.5 bg-accent-warn/10 text-accent-warn text-xs">
           {{ t('ui.mod_list.running_lock', '运行中 · 已锁定') }}
         </span>
@@ -98,6 +109,13 @@
         {{ sourceToEnable.label }}
       </button>
     </div>
+    <button v-if="listId === 'inactive' && modStore.showInactiveCopies && modStore.inactiveCopies.locked.length"
+      type="button" data-inactive-locked @click.stop="modStore.versionScope = 'locked'"
+      class="flex items-center gap-1 bg-bg-inset/50 px-3 py-1.5 text-left text-xs text-text-soft hover:text-accent-primary">
+      <Lock class="size-3.5 shrink-0" aria-hidden="true"/>
+      {{ t('ui.mod_list.source.locked_copies', '{count} 个副本已锁定，前往「版本锁定」查看', { count: modStore.inactiveCopies.locked.length }) }}
+      <ChevronRight class="size-3.5 shrink-0" aria-hidden="true"/>
+    </button>
     <!-- 工具栏 (搜索 & 筛选) -->
     <div :data-tour="listId=='active'?'list-toolbar':null" class="px-2 py-1 w-full flex flex-col gap-1 shadow-xl bg-bg-deep/20">
       <div class="flex items-center justify-center gap-1 relative">
@@ -244,7 +262,8 @@
               </div>
               <ModItem v-else :class="{ 'min-w-0 flex-1': record.mod }" :item_id="dataKey" :index="getRealIndex(dataKey)" :key="dataKey" :list-color="listColor"
                 :is-selected="selectedIdSet.has(normalizeId(dataKey))" :simple="isSimpleView"
-                :active-row="listId === 'active'" :chinese-title="chineseTitles"
+                :active-row="listId === 'active'" :activation-view="activationView" :subscription-view="subscriptionView"
+                :chinese-title="chineseTitles"
                 :is-in-search="searchResultSet.has(dataKey) && searchQuery.length > 0"
                 :show-icon="appStore.settings.ui.show_list_icon" 
                 :show-mod-icon="appStore.settings.ui.show_list_mod_icon" 
@@ -269,7 +288,7 @@
               <LocalVersionChildren v-if="record.open" :row="record" :height="versionChildHeight"
                 :disabled="versionSwitching || modStore.activeLocked || appStore.isScanRunning"
                 @enable="version => enableVersion(record, version)" />
-              <div v-if="!isSectionHeaderId(dataKey) && modStore.takeModById(dataKey).last_active_time>appStore.settings.last_run_time && listId=='active'" v-tooltip="t('tooltip.mod_list.new_since_last_run', '最近启用（距上一次软件运行）')"
+              <div v-if="listId === 'active' && !activationView && !subscriptionView && !isSectionHeaderId(dataKey) && modStore.takeModById(dataKey).last_active_time>appStore.settings.last_run_time" v-tooltip="t('tooltip.mod_list.new_since_last_run', '最近启用（距上一次软件运行）')"
                 class="absolute top-0 right-0 rounded-md bg-accent-primary text-text-main px-1 py-0.5 text-[0.6rem] text-center flex items-center justify-center">
                 NEW
               </div>
@@ -317,7 +336,8 @@ import { normalizePackageId, normalizePackageToken } from '../lib/modIdentity';
 import { useModListQuery } from './useModListQuery'
 import LocalizationFilter from './LocalizationFilter.vue'
 import ActiveSources from './ActiveSources.vue'
-import { Timer } from 'lucide-vue-next'
+import VersionLocks from './VersionLocks.vue'
+import { Eye, EyeOff, Lock, Timer } from 'lucide-vue-next'
 import { useStartupMarks } from '../../profiler/startupMarks.js'
 import { useLocalizationStore } from '../stores/localizationStore'
 import { useModListSections } from './useModListSections'
@@ -405,7 +425,7 @@ const {
   SORT_MODE_MAP,
   SORT_MENU_GROUPS,
   // 视图与排序
-  isSimpleView, toggleSimpleView, isSortAsc, sortMode, inactiveNameSort, allowSort, sortIcon, isSortChange,
+  isSimpleView, toggleSimpleView, isSortAsc, sortMode, inactiveNameSort, activationView, subscriptionView, allowSort, sortIcon, isSortChange,
   // 搜索定位
   searchQuery, searchLogic, searchResults, currentSearchIndex, searchResultSet, resolvedCurrentTargetId, executeSearch, bindTargetReveal,
   // 筛选状态
@@ -433,8 +453,11 @@ const realIndexMap = computed(() => {
 const getRealIndex = (id: string) => realIndexMap.value.get(normalizeId(id)) ?? 0
 const allowSortedDrop = computed(() => inactiveNameSort.value && !isFiltered.value && !appStore.isLoading)
 const allowDrop = computed(() => allowSort.value || allowSortedDrop.value)
-watch([sortMode, isSortAsc], () => {
-  if (props.listId === 'inactive') nextTick(() => vListRef.value?.scrollToIndex?.(0))
+watch([sortMode, isSortAsc], (_, [previousMode]) => {
+  if (props.listId === 'inactive' || subscriptionView.value || previousMode === 'time_subscribed'
+      || activationView.value || (props.listId === 'active' && previousMode === 'last_active_time')) {
+    nextTick(() => vListRef.value?.scrollToIndex?.(0))
+  }
 })
 const selectedOrderMap = computed(() => {
   if ((modStore.selectedIds || []).length <= 1) return new Map<string, number>()

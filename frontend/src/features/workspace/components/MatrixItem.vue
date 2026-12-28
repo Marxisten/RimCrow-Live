@@ -37,7 +37,7 @@
       <!-- 右侧时间与大小 -->
       <div class="shrink-0 flex flex-col items-end gap-1 pr-2">
         <span v-for="(entry, index) in summaryTimeEntries" :key="entry.key" class="text-[0.65rem] font-mono" :class="getSummaryTimeClass(entry, index)">
-          {{ entry.label }}：{{ formatTime(entry.timestamp) }}
+          {{ entry.label }}：{{ entry.timestamp ? formatTime(entry.timestamp) : t('ui.mod_list.sort.unknown_time', '时间未知') }}
         </span>
         <span v-if="!summaryTimeEntries.length" class="text-[0.65rem] font-mono text-text-dim">
           {{ t('ui.workspace.matrix.time_empty', '时间：无记录') }}
@@ -133,6 +133,7 @@ import { useAppStore } from '../../../app/stores/appStore'
 import { useWorkspaceStore } from '../workspaceStore'
 import { getSourceTypeLabel } from '../../../shared/lib/constants'
 import { getCurrentLocale, t } from '../../../shared/i18n.js'
+import { isObservedSubscription, subscriptionTime } from '../../mod/lib/subscriptionTime.js'
 import { getMatrixItemState, normalizeMatrixTimestamp } from '../lib/matrixItemState'
 
 const appStore = useAppStore()
@@ -141,6 +142,7 @@ const workspaceStore = useWorkspaceStore()
 const props = defineProps({
   mod: Object,
   storeType: String,
+  subscriptionView: Boolean,
   lastPlayedTime: Number,
   lastRunTime: Number,
   isSelected: Boolean,
@@ -218,15 +220,16 @@ const appendLatestVersionTimeEntry = (entries, latestVersionTime, installedVersi
   if (!latestTimestamp || latestTimestamp === installedTimestamp) return
   appendUniqueTimeEntry(entries, { key: 'latest', label: t('ui.workspace.matrix.time.latest', '可用版本'), timestamp: latestTimestamp })
 }
-const appendWorkshopActionTimeEntry = (entries, steamStatus) => {
-  const subscribedTimestamp = normalizeMatrixTimestamp(steamStatus.time_subscribed)
-  const unsubscribedTimestamp = normalizeMatrixTimestamp(steamStatus.time_unsubscribed)
+const appendWorkshopActionTimeEntry = (entries, mod) => {
+  const subscribedTimestamp = subscriptionTime(mod)
+  const unsubscribedTimestamp = props.storeType === 'workshop' ? normalizeMatrixTimestamp(mod.steam_status?.time_unsubscribed) : 0
   if (!subscribedTimestamp && !unsubscribedTimestamp) return
-  if (unsubscribedTimestamp > subscribedTimestamp) {
+  if (!subscribedTimestamp) {
     appendUniqueTimeEntry(entries, { key: 'unsubscribed', label: t('ui.workspace.matrix.time.unsubscribed', '取消订阅'), timestamp: unsubscribedTimestamp })
     return
   }
-  appendUniqueTimeEntry(entries, { key: 'subscribed', label: t('ui.workspace.matrix.time.subscribed', '订阅时间'), timestamp: subscribedTimestamp })
+  const prefix = isObservedSubscription(mod) ? '≈ ' : ''
+  appendUniqueTimeEntry(entries, { key: 'subscribed', label: prefix + t('ui.workspace.matrix.time.subscribed', '订阅时间'), timestamp: subscribedTimestamp })
 }
 const appendDownloadTimeEntry = (entries, mod) => {
   appendUniqueTimeEntry(entries, {
@@ -244,13 +247,13 @@ const detailTimeEntries = computed(() => {
     appendDownloadTimeEntry(entries, mod)
     appendUniqueTimeEntry(entries, buildTimeEntry('installed', t('ui.workspace.matrix.time.installed', '当前版本'), steamStatus.installed_version_time))
     appendLatestVersionTimeEntry(entries, steamStatus.latest_version_time, steamStatus.installed_version_time)
-    appendWorkshopActionTimeEntry(entries, steamStatus)
   } else if (props.storeType === 'self') {
     appendDownloadTimeEntry(entries, mod)
     appendUniqueTimeEntry(entries, buildTimeEntry('installed', t('ui.workspace.matrix.time.installed', '当前版本'), steamStatus.installed_version_time))
     appendLatestVersionTimeEntry(entries, steamStatus.latest_version_time, steamStatus.installed_version_time)
   }
 
+  appendWorkshopActionTimeEntry(entries, mod)
   appendUniqueTimeEntry(entries, buildTimeEntry('modify', t('ui.workspace.matrix.time.modify', '文件修改'), mod.file_modify_time))
   appendUniqueTimeEntry(entries, buildTimeEntry('create', t('ui.workspace.matrix.time.create', '文件创建'), mod.file_create_time))
   return entries
@@ -263,6 +266,11 @@ const summaryTimeEntries = computed(() => {
       : ['download', 'installed', 'modify', 'create']
 
   const summary = []
+  if (props.subscriptionView || matrixState.value.isNew) {
+    const subscribed = detailTimeEntries.value.find(item => item.key === 'subscribed')
+    if (subscribed) summary.push(subscribed)
+    else if (props.subscriptionView) summary.push({ key: 'subscribed', label: t('ui.workspace.matrix.time.subscribed', '订阅时间'), timestamp: 0 })
+  }
   summaryKeys.forEach(key => {
     const entry = detailTimeEntries.value.find(item => item.key === key)
     if (entry && !summary.some(item => item.key === entry.key) && summary.length < 2) {
@@ -273,6 +281,7 @@ const summaryTimeEntries = computed(() => {
 })
 const getSummaryTimeClass = (entry, index) => {
   if (!entry) return 'text-text-dim'
+  if (entry.key === 'subscribed') return entry.timestamp ? 'text-accent-primary font-bold' : 'text-text-dim'
   if (entry.key === 'create') return matrixState.value.isNew ? 'text-accent-primary font-black' : 'text-text-dim'
   if (entry.key === 'latest' && matrixState.value.isUpdate) return 'text-accent-warn font-black'
   if (index === 0 && matrixState.value.isChange) return 'text-accent-tip font-black'

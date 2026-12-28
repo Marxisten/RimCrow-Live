@@ -58,6 +58,7 @@ export const useConfirmStore = defineStore('confirm', () => {
     state.actionButtons = []
     state.actionSelector = null
     state.defaultActionValue = undefined
+    state.launchTimeout = false
     state.promptItems = []
     state.onPromptItemAction = null
     state.isResolving = false

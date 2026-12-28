@@ -311,19 +311,14 @@ export const registerBuiltinCommands = () => {
       id: 'mods.localizeSelectedWorkshop',
       title: '本地化选中工坊 Mod',
       category: COMMAND_CATEGORIES.modList,
-      description: '复制选中的工坊 Mod 到本地目录；已有本地版本时会按现有流程处理。',
+      description: '只给缺少本地副本的工坊 Mod 创建共存副本，跳过已有和锁定项。',
       scope: 'mod-list',
       defaultKeys: ['Ctrl+Alt+M'],
       enabled: () => true,
       run: async ({ modStore }, args) => {
         const batch = resolveSelectedModBatch(modStore, args)
         if (!ensureBatchSelection(batch)) return false
-        const localizeSummary = modStore.resolveLocalizeCandidates(batch.mods, 'workshop')
-        if (!localizeSummary.candidates?.length) {
-          toast.info(t('toast.mod.localize_no_workshop_items', '选中的模组中没有来自工坊的项'))
-          return false
-        }
-        return await modStore.localizeMods(localizeSummary.pathHashes, 'workshop', { existingCount: localizeSummary.existingCount })
+        return await modStore.localizeMods(batch.mods, 'workshop')
       },
     },
     {

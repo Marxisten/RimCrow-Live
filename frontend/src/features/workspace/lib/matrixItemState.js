@@ -1,4 +1,5 @@
 import { normalizeWorkshopId } from '../../mod/lib/modIdentity'
+import { subscriptionTime } from '../../mod/lib/subscriptionTime.js'
 import { t } from '../../../shared/i18n.js'
 
 export const getMatrixFilterStateOptions = () => [
@@ -72,14 +73,16 @@ export const getMatrixItemState = (mod, lastPlayedTime = 0, workspaceStore, last
   const normalizedLastRunTime = Number(lastRunTime || 0)
   const referenceTime = hasLastPlayedTime ? normalizedLastPlayedTime : normalizedLastRunTime
   const hasReferenceTime = referenceTime > 0
-  const createTime = normalizeMatrixTimestamp(mod?.file_create_time)
+  const hasWorkshopId = !!normalizeWorkshopId(mod?.workshop_id || mod?.coexist_workshop_variant?.workshop_id)
+  const addedTime = hasWorkshopId || mod?.store === 'workshop'
+    ? subscriptionTime(mod) : normalizeMatrixTimestamp(mod?.file_create_time)
   const lastChangeTime = getMatrixMeaningfulChangeTime(mod)
 
   const sameTargets = workspaceStore?.getMatrixSameItems?.(mod?.path_hash) || []
   const conflictTargets = workspaceStore?.getMatrixConflictItems?.(mod?.path_hash) || []
   const replacementTargets = getMatrixReplacementTargets(mod, workspaceStore)
 
-  const isNew = hasReferenceTime && createTime > referenceTime
+  const isNew = hasReferenceTime && addedTime > referenceTime
   const isChange = hasReferenceTime && !isNew && lastChangeTime > referenceTime
   const isUpdate = !!(mod?.has_update || mod?.steam_status?.needs_update)
   const isSame = sameTargets.length > 0
